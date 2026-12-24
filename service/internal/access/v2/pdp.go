@@ -14,6 +14,7 @@ import (
 	entityresolutionV2 "github.com/opentdf/platform/protocol/go/entityresolution/v2"
 	"github.com/opentdf/platform/protocol/go/policy"
 	attrs "github.com/opentdf/platform/protocol/go/policy/attributes"
+	"github.com/opentdf/platform/service/internal/plotrelations"
 	"github.com/opentdf/platform/service/internal/subjectmappingbuiltin"
 	"github.com/opentdf/platform/service/logger"
 	"google.golang.org/protobuf/proto"
@@ -39,6 +40,8 @@ type ResourceDecision struct {
 	ResourceName                string           `json:"resource_name,omitempty"`
 	DataRuleResults             []DataRuleResult `json:"data_rule_results"`
 	RequiredObligationValueFQNs []string         `json:"required_obligation_value_fqns"`
+	// RelationEvidence is set when a relationship engine supplied the entitlement paths.
+	RelationEvidence *RelationEvidence `json:"relation_evidence,omitempty"`
 }
 
 // DataRuleResult represents the result of evaluating one rule for an entity.
@@ -66,6 +69,7 @@ type PolicyDecisionPoint struct {
 	allowDirectEntitlements            bool
 	allowDynamicValueMappings          bool
 	namespacedPolicy                   bool
+	relations                          plotrelations.Engine
 }
 
 var (
@@ -81,6 +85,7 @@ var (
 type pdpOptions struct {
 	dynamicValueMappings      []*policy.DynamicValueMapping
 	allowDynamicValueMappings bool
+	relations                 plotrelations.Engine
 }
 
 // PDPOption configures optional PolicyDecisionPoint behavior.
@@ -235,6 +240,7 @@ func NewPolicyDecisionPoint(
 		allowDynamicValueMappings:          allowDynamicValueMappings,
 		namespacedPolicy:                   namespacedPolicy,
 	}
+	pdp.relations = options.relations
 	return pdp, nil
 }
 
@@ -338,6 +344,10 @@ func (p *PolicyDecisionPoint) GetDecision(
 	}
 	l.DebugContext(ctx, "evaluated subject mappings", slog.Any("entitled_value_fqns_to_actions", entitledFQNsToActions))
 
+	// Direct and dynamic grants, kept apart so a relationship engine can receive them as
+	// request-only edges. They are also merged into entitledFQNsToActions as before.
+	supplemental := make(map[string][]*policy.Action)
+
 	if p.allowDirectEntitlements {
 		p.logger.DebugContext(ctx, "setting direct entitlements on entity representation",
 			slog.Any("entity_id", entityRepresentation.GetOriginalId()),
@@ -371,10 +381,12 @@ func (p *PolicyDecisionPoint) GetDecision(
 				actions = make([]*policy.Action, 0, len(actionNames))
 			}
 			for _, name := range actionNames {
-				actions = append(actions, &policy.Action{
+				granted := &policy.Action{
 					Name:      name,
 					Namespace: actionNamespace,
-				})
+				}
+				actions = append(actions, granted)
+				supplemental[fqn] = append(supplemental[fqn], granted)
 			}
 
 			entitledFQNsToActions[fqn] = actions
@@ -401,6 +413,7 @@ func (p *PolicyDecisionPoint) GetDecision(
 				continue
 			}
 			entitledFQNsToActions[fqn] = append(entitledFQNsToActions[fqn], actions...)
+			supplemental[fqn] = append(supplemental[fqn], actions...)
 		}
 		l.DebugContext(ctx, "evaluated dynamic value mappings", slog.Any("dynamic_entitled_value_fqns_to_actions", dynamicEntitledFQNsToActions))
 	}
@@ -410,10 +423,26 @@ func (p *PolicyDecisionPoint) GetDecision(
 		Results:      make([]ResourceDecision, len(resources)),
 	}
 
+	var reach *relationReach
+	var evaluator entitlementReach
+	if p.relations != nil {
+		reach, err = p.reachRelations(ctx, l, entityRepresentation, action, decisionableAttributes, supplemental)
+		if err != nil {
+			return nil, nil, err
+		}
+		evaluator = reach
+	}
+	requiredNamespace := func(fqn string) string {
+		return decisionableAttributes[fqn].GetAttribute().GetNamespace().GetFqn()
+	}
+
 	for idx, resource := range resources {
-		resourceDecision, err := getResourceDecision(ctx, l, decisionableAttributes, p.allRegisteredResourceValuesByFQN, entitledFQNsToActions, action, resource, p.namespacedPolicy)
+		resourceDecision, err := decideResource(ctx, l, decisionableAttributes, p.allRegisteredResourceValuesByFQN, entitledFQNsToActions, action, resource, p.namespacedPolicy, evaluator)
 		if err != nil || resourceDecision == nil {
 			return nil, nil, fmt.Errorf("error evaluating a decision on resource [%v]: %w", resource, err)
+		}
+		if reach != nil {
+			resourceDecision.RelationEvidence = reach.evidence(requiredNamespace, p.resourceValueFQNsForEvidence(resource))
 		}
 
 		if !resourceDecision.Entitled {

@@ -84,7 +84,7 @@ func (s *PDPTestSuite) Test_GetDecision_DeactivatedValue_SubjectMappings() {
 			[]*policy.Action{testActionRead}, ".properties.project[]", []string{"beta"}, nil),
 	}
 
-	pdp, err := NewPolicyDecisionPoint(ctx, s.logger, []*policy.Attribute{attr}, subjectMappings, nil, false, false)
+	pdp, err := newTestPDP(ctx, s.logger, []*policy.Attribute{attr}, subjectMappings, nil, false, false)
 	s.Require().NoError(err)
 
 	entity := s.createEntityWithProps("entity-both-projects", map[string]interface{}{
@@ -132,7 +132,7 @@ func (s *PDPTestSuite) Test_GetDecision_DeactivatedValue_Hierarchy() {
 			[]*policy.Action{testActionRead}, ".properties.clearance", []string{"high"}, nil),
 	}
 
-	pdp, err := NewPolicyDecisionPoint(ctx, s.logger, []*policy.Attribute{attr}, subjectMappings, nil, false, false)
+	pdp, err := newTestPDP(ctx, s.logger, []*policy.Attribute{attr}, subjectMappings, nil, false, false)
 	s.Require().NoError(err)
 
 	entity := s.createEntityWithProps("entity-high-clearance", map[string]interface{}{
@@ -172,7 +172,7 @@ func (s *PDPTestSuite) Test_GetDecision_DeactivatedValue_DynamicValueMappings() 
 		Namespace: attr.GetNamespace(),
 	}
 
-	pdp, err := NewPolicyDecisionPoint(ctx, s.logger, []*policy.Attribute{attr}, []*policy.SubjectMapping{}, nil,
+	pdp, err := newTestPDP(ctx, s.logger, []*policy.Attribute{attr}, []*policy.SubjectMapping{}, nil,
 		false, false, WithDynamicValueMappings([]*policy.DynamicValueMapping{mapping}, true))
 	s.Require().NoError(err)
 
@@ -253,7 +253,7 @@ func (s *PDPTestSuite) Test_GetDecision_DeactivatedValue_RegisteredResources() {
 		},
 	}
 
-	pdp, err := NewPolicyDecisionPoint(ctx, s.logger, []*policy.Attribute{attr}, []*policy.SubjectMapping{},
+	pdp, err := newTestPDP(ctx, s.logger, []*policy.Attribute{attr}, []*policy.SubjectMapping{},
 		[]*policy.RegisteredResource{regRes}, false, false)
 	s.Require().NoError(err)
 
@@ -335,7 +335,7 @@ func (s *PDPTestSuite) Test_GetDecision_DeactivatedDefinition() {
 			createSimpleSubjectMapping(testDeactivatedProjectAlphaActive, "alpha",
 				[]*policy.Action{testActionRead}, ".properties.project[]", []string{"alpha"}, nil),
 		}
-		pdp, err := NewPolicyDecisionPoint(ctx, s.logger, allAttrs, subjectMappings, nil, false, false)
+		pdp, err := newTestPDP(ctx, s.logger, allAttrs, subjectMappings, nil, false, false)
 		s.Require().NoError(err)
 
 		entity := s.createEntityWithProps("entity-archived", map[string]interface{}{
@@ -359,7 +359,7 @@ func (s *PDPTestSuite) Test_GetDecision_DeactivatedDefinition() {
 	})
 
 	s.Run("direct entitlement on a deactivated definition denies known and ad-hoc values", func() {
-		pdp, err := NewPolicyDecisionPoint(ctx, s.logger, allAttrs, []*policy.SubjectMapping{}, nil, true, false)
+		pdp, err := newTestPDP(ctx, s.logger, allAttrs, []*policy.SubjectMapping{}, nil, true, false)
 		s.Require().NoError(err)
 
 		entity := &entityresolutionV2.EntityRepresentation{
@@ -390,7 +390,7 @@ func (s *PDPTestSuite) Test_GetDecision_DeactivatedDefinition() {
 			Actions:   []*policy.Action{testActionRead},
 			Namespace: archived.GetNamespace(),
 		}
-		pdp, err := NewPolicyDecisionPoint(ctx, s.logger, allAttrs, []*policy.SubjectMapping{}, nil,
+		pdp, err := newTestPDP(ctx, s.logger, allAttrs, []*policy.SubjectMapping{}, nil,
 			false, false, WithDynamicValueMappings([]*policy.DynamicValueMapping{mapping}, true))
 		s.Require().NoError(err)
 
@@ -415,7 +415,7 @@ func (s *PDPTestSuite) Test_GetDecision_DeactivatedDefinition() {
 			createSimpleSubjectMapping(testDeactivatedProjectAlphaActive, "alpha",
 				[]*policy.Action{testActionRead}, ".properties.project[]", []string{"alpha"}, nil),
 		}
-		pdp, err := NewPolicyDecisionPoint(ctx, s.logger, allAttrs, subjectMappings, nil, false, false)
+		pdp, err := newTestPDP(ctx, s.logger, allAttrs, subjectMappings, nil, false, false)
 		s.Require().NoError(err)
 
 		entity := s.createEntityWithProps("entity-archived-entitlements", map[string]interface{}{
@@ -442,7 +442,7 @@ func (s *PDPTestSuite) Test_GetEntitlements_ComprehensiveHierarchy_DeactivatedLo
 			[]*policy.Action{testActionRead}, ".properties.clearance", []string{"low"}, nil),
 	}
 
-	pdp, err := NewPolicyDecisionPoint(ctx, s.logger, []*policy.Attribute{attr}, subjectMappings, nil, false, false)
+	pdp, err := newTestPDP(ctx, s.logger, []*policy.Attribute{attr}, subjectMappings, nil, false, false)
 	s.Require().NoError(err)
 
 	entity := s.createEntityWithProps("entity-low-clearance", map[string]interface{}{
@@ -471,7 +471,7 @@ func (s *PDPTestSuite) Test_GetEntitlements_DeactivatedValue() {
 			[]*policy.Action{testActionRead}, ".properties.project[]", []string{"beta"}, nil),
 	}
 
-	pdp, err := NewPolicyDecisionPoint(ctx, s.logger, []*policy.Attribute{attr}, subjectMappings, nil, false, false)
+	pdp, err := newTestPDP(ctx, s.logger, []*policy.Attribute{attr}, subjectMappings, nil, false, false)
 	s.Require().NoError(err)
 
 	entity := s.createEntityWithProps("entity-both-projects", map[string]interface{}{

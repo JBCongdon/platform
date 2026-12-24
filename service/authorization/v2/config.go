@@ -7,7 +7,46 @@ import (
 	"time"
 )
 
-var ErrInvalidRequestLimitConfig = errors.New("invalid request limit configuration")
+var (
+	ErrInvalidRequestLimitConfig       = errors.New("invalid request limit configuration")
+	ErrInvalidRelationshipEngineConfig = errors.New("invalid relationship engine configuration")
+)
+
+// RelationshipEngineNone and RelationshipEnginePlot are the supported relationship_engine.engine values.
+const (
+	RelationshipEngineNone = ""
+	RelationshipEnginePlot = "plot"
+)
+
+// RelationshipEngineConfig selects an external relationship engine for attribute entitlement.
+// With engine "plot", subject mappings, attribute values and hierarchy order are projected into
+// Plot's versioned graph, and the access rules read entitlement from the paths Plot returns. Each
+// resource decision carries the graph revision and digest as evidence. Requests fail closed when the
+// engine is unavailable.
+type RelationshipEngineConfig struct {
+	Engine  string   `mapstructure:"engine" json:"engine" default:""`
+	Command string   `mapstructure:"command" json:"command"`
+	Args    []string `mapstructure:"args" json:"args"`
+	Timeout string   `mapstructure:"timeout" json:"timeout" default:"5s"`
+}
+
+func (c RelationshipEngineConfig) Validate() error {
+	switch c.Engine {
+	case RelationshipEngineNone:
+		return nil
+	case RelationshipEnginePlot:
+	default:
+		return fmt.Errorf("unknown engine [%s]: %w", c.Engine, ErrInvalidRelationshipEngineConfig)
+	}
+	if c.Command == "" {
+		return fmt.Errorf("engine [%s] requires command: %w", c.Engine, ErrInvalidRelationshipEngineConfig)
+	}
+	timeout, err := time.ParseDuration(c.Timeout)
+	if err != nil || timeout <= 0 {
+		return fmt.Errorf("timeout [%s] must be a positive duration: %w", c.Timeout, ErrInvalidRelationshipEngineConfig)
+	}
+	return nil
+}
 
 // Manage config for EntitlementPolicyCache: attributes, subject mappings, and registered resources
 // Default: caching disabled, and if enabled, refresh interval defaulted to 30 seconds.
@@ -51,6 +90,9 @@ type Config struct {
 	Cache         EntitlementPolicyCacheConfig `mapstructure:"entitlement_policy_cache" json:"entitlement_policy_cache"`
 	RequestLimits RequestLimitsConfig          `mapstructure:"request_limits" json:"request_limits"`
 
+	// experimental: external relationship engine for attribute entitlement
+	RelationshipEngine RelationshipEngineConfig `mapstructure:"relationship_engine" json:"relationship_engine"`
+
 	// experimental features
 
 	// enable entity direct entitlements that do not require subject mappings
@@ -89,6 +131,9 @@ func (c *Config) Validate() error {
 	if err := c.RequestLimits.Validate(); err != nil {
 		return fmt.Errorf("invalid authorization request limits config: %w", err)
 	}
+	if err := c.RelationshipEngine.Validate(); err != nil {
+		return fmt.Errorf("invalid authorization relationship engine config: %w", err)
+	}
 	return nil
 }
 
@@ -112,5 +157,12 @@ func (c *Config) LogValue() slog.Value {
 		slog.Bool("allow_direct_entitlements", c.AllowDirectEntitlements),
 		slog.Bool("allow_dynamic_value_mappings", c.AllowDynamicValueMappings),
 		slog.Bool("enforce_namespaced_entitlements", c.EnforceNamespacedEntitlements),
+		slog.Any("relationship_engine",
+			slog.GroupValue(
+				slog.String("engine", c.RelationshipEngine.Engine),
+				slog.String("command", c.RelationshipEngine.Command),
+				slog.String("timeout", c.RelationshipEngine.Timeout),
+			),
+		),
 	)
 }

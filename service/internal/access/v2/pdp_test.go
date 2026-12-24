@@ -871,7 +871,7 @@ func (s *PDPTestSuite) TestNewPolicyDecisionPoint() {
 
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
-			pdp, err := NewPolicyDecisionPoint(
+			pdp, err := newTestPDP(
 				s.T().Context(), s.logger, tc.attributes, tc.subjectMappings, tc.registeredResources, allowDirectEntitlements, false)
 
 			if tc.expectError {
@@ -893,7 +893,7 @@ func (s *PDPTestSuite) TestNewPolicyDecisionPoint_AllowsAttributeDefinitionsWith
 		Rule: policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF,
 	}
 
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{f.classificationAttr, emptyAttr},
@@ -956,7 +956,7 @@ func (s *PDPTestSuite) TestNewPolicyDecisionPoint_IndexesRegisteredResourceValue
 				Values: []*policy.RegisteredResourceValue{regResVal},
 			}
 
-			pdp, err := NewPolicyDecisionPoint(
+			pdp, err := newTestPDP(
 				s.T().Context(),
 				s.logger,
 				[]*policy.Attribute{},
@@ -994,7 +994,7 @@ func (s *PDPTestSuite) Test_GetDecision_MultipleResources() {
 	f := s.fixtures
 
 	// Create a PDP with relevant attributes and mappings
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{f.classificationAttr, f.departmentAttr},
@@ -1475,7 +1475,7 @@ func (s *PDPTestSuite) Test_GetDecision_ReturnsDecisionRelatedEntitlements() {
 	f := s.fixtures
 
 	// Create PDP with test fixtures
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{f.classificationAttr, f.departmentAttr},
@@ -1590,7 +1590,7 @@ func (s *PDPTestSuite) Test_GetDecision_PartialActionEntitlement() {
 	)
 
 	// Create a PDP with relevant attributes and mappings
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{f.classificationAttr, f.departmentAttr, f.projectAttr, f.countryAttr},
@@ -1743,7 +1743,7 @@ func (s *PDPTestSuite) Test_GetDecision_PartialActionEntitlement() {
 			},
 		}
 
-		classificationPDP, err := NewPolicyDecisionPoint(
+		classificationPDP, err := newTestPDP(
 			s.T().Context(),
 			s.logger,
 			[]*policy.Attribute{f.classificationAttr},
@@ -1858,7 +1858,7 @@ func (s *PDPTestSuite) Test_GetDecision_CombinedAttributeRules_SingleResource() 
 	f := s.fixtures
 
 	// Create a PDP with all attribute types (HIERARCHY, ANY_OF, ALL_OF)
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{f.classificationAttr, f.departmentAttr, f.countryAttr, f.projectAttr, f.platformAttr},
@@ -2223,7 +2223,7 @@ func (s *PDPTestSuite) Test_GetDecision_AcrossNamespaces() {
 	)
 
 	// Create a PDP with attributes and mappings from all namespaces
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{f.classificationAttr, f.departmentAttr, f.countryAttr, f.projectAttr, f.platformAttr},
@@ -2545,7 +2545,7 @@ func (s *PDPTestSuite) Test_GetDecision_LegacyBehavior_AllowsCrossNamespaceActio
 		secondaryNS,
 	)
 
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{f.classificationAttr, f.projectAttr},
@@ -2601,7 +2601,7 @@ func (s *PDPTestSuite) Test_GetDecision_StrictMode_DeniesCrossNamespaceActionMat
 		secondaryNS,
 	)
 
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{f.classificationAttr, f.projectAttr},
@@ -2642,7 +2642,7 @@ func (s *PDPTestSuite) Test_GetDecision_StrictMode_SkipsUnnamespacedSubjectMappi
 		nil,
 	)
 
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{f.classificationAttr},
@@ -2681,7 +2681,7 @@ func (s *PDPTestSuite) Test_GetDecision_LegacyBehavior_UsesUnnamespacedSubjectMa
 		nil,
 	)
 
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{f.classificationAttr},
@@ -2729,7 +2729,7 @@ func (s *PDPTestSuite) Test_GetDecision_StrictMode_UsesOnlyNamespacedSubjectMapp
 		baseNS,
 	)
 
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{f.classificationAttr},
@@ -2782,7 +2782,7 @@ func (s *PDPTestSuite) Test_GetDecision_StrictMode_RequestActionIdentityMatrix()
 		namespaceA,
 	)
 
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{f.classificationAttr},
@@ -2913,7 +2913,7 @@ func (s *PDPTestSuite) Test_GetDecisionRegisteredResource_MultipleResources() {
 	}
 
 	// Create a PDP with relevant attributes and mappings
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{f.classificationAttr, f.departmentAttr},
@@ -3084,7 +3084,7 @@ func (s *PDPTestSuite) Test_GetEntitlements() {
 	f := s.fixtures
 
 	// Create a PDP with attributes and mappings
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{f.classificationAttr, f.departmentAttr, f.countryAttr},
@@ -3388,7 +3388,7 @@ func (s *PDPTestSuite) Test_GetEntitlements_AdvancedHierarchy() {
 	)
 
 	// Create a PDP with the hierarchy attribute and mappings
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{hierarchyAttribute},
@@ -3474,7 +3474,7 @@ func (s *PDPTestSuite) Test_GetEntitlements_AdvancedHierarchy() {
 func (s *PDPTestSuite) Test_GetEntitlementsRegisteredResource() {
 	f := s.fixtures
 
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{f.classificationAttr},
@@ -3757,7 +3757,7 @@ func (s *PDPTestSuite) Test_GetDecision_NonExistentAttributeFQN() {
 	f := s.fixtures
 
 	// Create a PDP with only classification attribute
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{f.classificationAttr},
@@ -3861,7 +3861,7 @@ func (s *PDPTestSuite) Test_GetDecision_PartialFQNsInResource() {
 	f := s.fixtures
 
 	// Create a PDP with classification attribute (hierarchical rule)
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{f.classificationAttr},
@@ -3910,7 +3910,7 @@ func (s *PDPTestSuite) Test_GetDecisionRegisteredResource_NonExistentFQN() {
 	f := s.fixtures
 
 	// Create a PDP with classification attribute
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{f.classificationAttr},
@@ -3996,7 +3996,7 @@ func (s *PDPTestSuite) Test_GetDecisionRegisteredResource_NonExistentFQN() {
 
 func (s *PDPTestSuite) Test_GetDecision_NoPolicies() {
 	// Empty PDP with no attributes, subject mappings, or registered resources
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		s.T().Context(),
 		s.logger,
 		[]*policy.Attribute{},
@@ -4099,7 +4099,7 @@ func (s *PDPTestSuite) Test_GetDecision_DirectEntitlements() {
 	resAttr1ValueFqn := createAttributeValueResource(attr1ValueFQN, attr1ValueFQN)
 	resAttr2ValueFqn := createAttributeValueResource(attr2ValueFQN, attr2ValueFQN)
 
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		ctx,
 		s.logger,
 		[]*policy.Attribute{attr1, attr2, attr3},
@@ -4299,7 +4299,7 @@ func (s *PDPTestSuite) Test_GetDecision_DirectEntitlements_StrictNamespacedPolic
 	attr1ValueFQN := attr1.GetValues()[0].GetFqn()
 	attr2ValueFQN := attr2.GetValues()[0].GetFqn()
 
-	pdp, err := NewPolicyDecisionPoint(
+	pdp, err := newTestPDP(
 		ctx,
 		s.logger,
 		[]*policy.Attribute{attr1, attr2},

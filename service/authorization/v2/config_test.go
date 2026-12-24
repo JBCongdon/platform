@@ -112,3 +112,31 @@ func newConfigWithDefaults(t *testing.T) *Config {
 	require.NoError(t, defaults.Set(config))
 	return config
 }
+
+func Test_ValidateConfig_RelationshipEngine(t *testing.T) {
+	tests := []struct {
+		name    string
+		engine  RelationshipEngineConfig
+		wantErr bool
+	}{
+		{name: "disabled by default", engine: RelationshipEngineConfig{}},
+		{name: "plot", engine: RelationshipEngineConfig{Engine: RelationshipEnginePlot, Command: "plot-relations", Timeout: "2s"}},
+		{name: "unknown engine", engine: RelationshipEngineConfig{Engine: "other", Command: "x", Timeout: "1s"}, wantErr: true},
+		{name: "plot without command", engine: RelationshipEngineConfig{Engine: RelationshipEnginePlot, Timeout: "1s"}, wantErr: true},
+		{name: "plot with bad timeout", engine: RelationshipEngineConfig{Engine: RelationshipEnginePlot, Command: "x", Timeout: "soon"}, wantErr: true},
+		{name: "plot with zero timeout", engine: RelationshipEngineConfig{Engine: RelationshipEnginePlot, Command: "x", Timeout: "0s"}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &Config{}
+			require.NoError(t, defaults.Set(cfg))
+			cfg.RelationshipEngine = tt.engine
+			err := cfg.Validate()
+			if tt.wantErr {
+				require.ErrorIs(t, err, ErrInvalidRelationshipEngineConfig)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}

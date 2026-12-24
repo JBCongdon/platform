@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/opentdf/platform/service/internal/access/v2/obligations"
+	"github.com/opentdf/platform/service/internal/plotrelations"
 	"github.com/opentdf/platform/service/logger"
 	"github.com/opentdf/platform/service/logger/audit"
 )
@@ -57,6 +58,18 @@ type JustInTimePDP struct {
 	allowDirectEntitlements       bool
 	allowDynamicValueMappings     bool
 	namespacedPolicy              bool
+	relations                     plotrelations.Engine
+}
+
+// JustInTimeOption configures optional JustInTimePDP behavior.
+type JustInTimeOption func(*JustInTimePDP)
+
+// WithJustInTimeRelationshipEngine makes every PolicyDecisionPoint this JustInTimePDP builds read
+// attribute entitlement from the relationship engine (see WithRelationshipEngine).
+func WithJustInTimeRelationshipEngine(engine plotrelations.Engine) JustInTimeOption {
+	return func(p *JustInTimePDP) {
+		p.relations = engine
+	}
 }
 
 // NewJustInTimePDP loads registered resources and obligations, then uses either
@@ -69,6 +82,7 @@ func NewJustInTimePDP(
 	allowDirectEntitlements bool,
 	allowDynamicValueMappings bool,
 	namespacedPolicy bool,
+	opts ...JustInTimeOption,
 ) (*JustInTimePDP, error) {
 	var err error
 
@@ -88,6 +102,9 @@ func NewJustInTimePDP(
 		allowDirectEntitlements:   allowDirectEntitlements,
 		allowDynamicValueMappings: allowDynamicValueMappings,
 		namespacedPolicy:          namespacedPolicy,
+	}
+	for _, opt := range opts {
+		opt(p)
 	}
 
 	// If no store is provided, have EntitlementPolicyRetriever fetch from policy services
@@ -390,7 +407,7 @@ func (p *JustInTimePDP) buildFullPolicyPDP(ctx context.Context) (*PolicyDecision
 	}
 	pdp, err := NewPolicyDecisionPoint(ctx, p.logger, allAttributes, allSubjectMappings,
 		p.registeredResources, p.allowDirectEntitlements, p.namespacedPolicy,
-		WithDynamicValueMappings(dynamicValueMappings, p.allowDynamicValueMappings))
+		p.pdpOptions(WithDynamicValueMappings(dynamicValueMappings, p.allowDynamicValueMappings))...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create full-policy decision point: %w", err)
 	}
@@ -429,7 +446,7 @@ func (p *JustInTimePDP) buildInnerPDP(ctx context.Context, valueFQNs []string) (
 		p.registeredResources,
 		p.allowDirectEntitlements,
 		p.namespacedPolicy,
-		WithDynamicValueMappings(dynamicValueMappings, p.allowDynamicValueMappings),
+		p.pdpOptions(WithDynamicValueMappings(dynamicValueMappings, p.allowDynamicValueMappings))...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request-scoped policy decision point: %w", err)
@@ -703,4 +720,11 @@ func (p *JustInTimePDP) auditDecision(
 			slog.String("entity_id", entityID),
 			slog.Any("error", err))
 	}
+}
+
+func (p *JustInTimePDP) pdpOptions(opts ...PDPOption) []PDPOption {
+	if p.relations != nil {
+		opts = append(opts, WithRelationshipEngine(p.relations))
+	}
+	return opts
 }

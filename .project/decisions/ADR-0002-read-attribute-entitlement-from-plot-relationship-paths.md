@@ -1,0 +1,81 @@
+<!-- This file was created by Rutter. Human edits are welcome. -->
+
+# ADR-0002: Read attribute entitlement from Plot relationship paths
+
+Status: Accepted
+
+## Context
+
+The second half of the objective is to use Plot for the authorization service.
+The decision point in service/internal/access/v2 evaluates subject mappings into
+a map from entitled value FQN to actions. The allOf, anyOf and hierarchy rules
+then read that map. Plot (Rutter monorepo, engines/plot) is a versioned graph
+kernel. Rutter ADR-0116 says a Plot path is evidence, not permission: policy
+must decide above Plot.
+
+## Options
+
+- Option A: Plot holds the entitlement relationships. Go projects subject
+  mappings, attribute values and hierarchy order into Plot. Go asks Plot which
+  values the entity reaches for the requested action and applies the existing
+  rules to the returned paths. Each decision carries the graph revision and
+  digest.
+- Option B: move the access rules into a Plot-side policy language. This
+  conflicts with ADR-0116 and duplicates semantics that OpenTDF owns.
+- Option C: record decisions in Plot after the fact. This produces audit only:
+  Plot plays no part in the decision.
+
+## Decision
+
+Option A, using the plot-relations sidecar (Rutter ADR-0284).
+
+- Each attribute definition the decision needs is projected into one scope.
+  Value nodes are linked to their subject-mapping nodes by grant edges, one
+  per action. The edge type `grants:<name>` carries the action id and
+  namespace when those are set. A hierarchy becomes `dominates` edges from
+  each value to the next lower one. A subject-mapping node includes its value
+  FQN, so a mapping can move between definitions without a scope-ownership
+  conflict.
+- Subject condition sets stay in Go. They are predicates over entity claims,
+  not relationships. A satisfied set becomes a request-only `matched` overlay
+  edge from the entity to the mapping. Direct and dynamic entitlements become
+  request-only grant edges from the entity to the value. Plot never commits
+  overlays.
+- Action matching stays in Go. For each required namespace, the
+  allowed edge types are those whose action passes the existing
+  isRequestedActionMatch check. One reach query is sent per namespace. The
+  first query carries the sync, and later queries are pinned to its revision.
+- relationRule applies anyOf, allOf and hierarchy to the returned paths. For
+  hierarchy it checks the highest resource value in definition order, so the
+  outcome matches the in-process rules.
+- ResourceDecision gains RelationEvidence: engine, revision, digest, and the
+  path for each entitled value. Audit records include it.
+- Fail closed. Any engine error returns ErrRelationshipEngine instead of a
+  decision.
+- Opt-in. With authorization `relationship_engine.engine: plot` and a
+  `command` set, the service starts one long-lived sidecar. Without it,
+  decisions are unchanged. GetEntitlements keeps the in-process
+  enumeration, because Plot reachability answers per-value questions.
+  GetDecisionRegisteredResource is not wired yet.
+
+## Consequences
+
+- Every existing PDP scenario (137 subtests) runs again with the relationship
+  engine as a differential test, against a Go reference engine and against
+  the real Plot binary when PLOT_RELATIONS_BIN is set. Mutating anyOf or
+  hierarchy handling breaks that run.
+- A decision costs one sidecar round trip per required namespace. Identical
+  policy does not advance the revision, so evidence stays stable between
+  policy changes.
+- The sidecar holds history in memory only. Revisions are comparable within
+  one process lifetime, and digests identify content across restarts.
+- GetEntitlements does not use Plot, and neither does
+  GetDecisionRegisteredResource (a registered resource value acting as the
+  subject). Registered resources used as decision resources do use Plot,
+  through the attribute values they resolve to.
+
+## Rollback
+
+Remove `relationship_engine` from configuration. To remove the code, delete
+service/internal/plotrelations and access/v2/relations.go, and restore the
+three rule functions in evaluate.go.

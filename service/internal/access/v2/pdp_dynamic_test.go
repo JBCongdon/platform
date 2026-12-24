@@ -32,7 +32,7 @@ func (s *PDPTestSuite) Test_GetDecision_DynamicValueMapping_MultiValue() {
 			Actions:   []*policy.Action{testActionRead},
 			Namespace: namespace,
 		}
-		pdp, err := NewPolicyDecisionPoint(
+		pdp, err := newTestPDP(
 			s.T().Context(),
 			s.logger,
 			[]*policy.Attribute{attr},

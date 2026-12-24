@@ -38,6 +38,22 @@ func getResourceDecision(
 	resource *authz.Resource,
 	namespacedPolicy bool,
 ) (*ResourceDecision, error) {
+	return decideResource(ctx, l, accessibleAttributeValues, accessibleRegisteredResourceValues, entitlements, action, resource, namespacedPolicy, nil)
+}
+
+// decideResource is getResourceDecision with an optional relationship engine. When reach is
+// non-nil, attribute rules read entitlement from the engine's paths instead of the entitlements map.
+func decideResource(
+	ctx context.Context,
+	l *logger.Logger,
+	accessibleAttributeValues map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue,
+	accessibleRegisteredResourceValues map[string]*policy.RegisteredResourceValue,
+	entitlements subjectmappingbuiltin.AttributeValueFQNsToActions,
+	action *policy.Action,
+	resource *authz.Resource,
+	namespacedPolicy bool,
+	reach entitlementReach,
+) (*ResourceDecision, error) {
 	var (
 		resourceID                 = resource.GetEphemeralId()
 		registeredResourceValueFQN string
@@ -154,7 +170,7 @@ func getResourceDecision(
 		return failure, nil
 	}
 
-	return evaluateResourceAttributeValues(ctx, l, resourceAttributeValues, resourceID, registeredResourceValueFQN, action, entitlements, accessibleAttributeValues, namespacedPolicy)
+	return evaluateResourceAttributeValuesVia(ctx, l, resourceAttributeValues, resourceID, registeredResourceValueFQN, action, entitlements, accessibleAttributeValues, namespacedPolicy, reach)
 }
 
 // evaluateResourceAttributeValues evaluates a list of attribute values against the action and entitlements
@@ -169,6 +185,21 @@ func evaluateResourceAttributeValues(
 	entitlements subjectmappingbuiltin.AttributeValueFQNsToActions,
 	accessibleAttributeValues map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue,
 	namespacedPolicy bool,
+) (*ResourceDecision, error) {
+	return evaluateResourceAttributeValuesVia(ctx, l, resourceAttributeValues, resourceID, resourceName, action, entitlements, accessibleAttributeValues, namespacedPolicy, nil)
+}
+
+func evaluateResourceAttributeValuesVia(
+	ctx context.Context,
+	l *logger.Logger,
+	resourceAttributeValues *authz.Resource_AttributeValues,
+	resourceID string,
+	resourceName string,
+	action *policy.Action,
+	entitlements subjectmappingbuiltin.AttributeValueFQNsToActions,
+	accessibleAttributeValues map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue,
+	namespacedPolicy bool,
+	reach entitlementReach,
 ) (*ResourceDecision, error) {
 	// Group value FQNs by parent definition
 	definitionFqnToValueFqns := make(map[string][]string)
@@ -211,7 +242,7 @@ func evaluateResourceAttributeValues(
 			return nil, fmt.Errorf("%w: %s", ErrDefinitionNotFound, defFQN)
 		}
 
-		dataRuleResult, err := evaluateDefinition(ctx, l, entitlements, action, resourceValueFQNs, definition, namespacedPolicy)
+		dataRuleResult, err := evaluateDefinitionVia(ctx, l, entitlements, action, resourceValueFQNs, definition, namespacedPolicy, reach)
 		if err != nil {
 			return nil, errors.Join(ErrFailedEvaluation, err)
 		}
@@ -243,6 +274,19 @@ func evaluateDefinition(
 	attrDefinition *policy.Attribute,
 	namespacedPolicy bool,
 ) (*DataRuleResult, error) {
+	return evaluateDefinitionVia(ctx, l, entitlements, action, resourceValueFQNs, attrDefinition, namespacedPolicy, nil)
+}
+
+func evaluateDefinitionVia(
+	ctx context.Context,
+	l *logger.Logger,
+	entitlements subjectmappingbuiltin.AttributeValueFQNsToActions,
+	action *policy.Action,
+	resourceValueFQNs []string,
+	attrDefinition *policy.Attribute,
+	namespacedPolicy bool,
+	reach entitlementReach,
+) (*DataRuleResult, error) {
 	var entitlementFailures []EntitlementFailure
 	namespaceFQN := attrDefinition.GetNamespace().GetFqn()
 
@@ -255,17 +299,20 @@ func evaluateDefinition(
 		slog.Any("resource_value_fqns", resourceValueFQNs),
 	)
 
-	switch attrDefinition.GetRule() {
-	case policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ALL_OF:
+	switch rule := attrDefinition.GetRule(); {
+	case reach != nil && rule != policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_UNSPECIFIED && validRule(rule):
+		entitlementFailures = relationRule(reach, action, resourceValueFQNs, attrDefinition, namespaceFQN)
+
+	case rule == policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ALL_OF:
 		entitlementFailures = allOfRule(ctx, l, entitlements, action, resourceValueFQNs, namespaceFQN, namespacedPolicy)
 
-	case policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF:
+	case rule == policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF:
 		entitlementFailures = anyOfRule(ctx, l, entitlements, action, resourceValueFQNs, namespaceFQN, namespacedPolicy)
 
-	case policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_HIERARCHY:
+	case rule == policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_HIERARCHY:
 		entitlementFailures = hierarchyRule(ctx, l, entitlements, action, resourceValueFQNs, attrDefinition, namespaceFQN, namespacedPolicy)
 
-	case policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_UNSPECIFIED:
+	case rule == policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_UNSPECIFIED:
 		return nil, fmt.Errorf("%w: %s, rule: %s", ErrMissingRequiredSpecifiedRule, attrDefinition.GetFqn(), attrDefinition.GetRule().String())
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnrecognizedRule, attrDefinition.GetRule().String())
