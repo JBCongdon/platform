@@ -14,7 +14,8 @@
   and hierarchy rules. JustInTimePDP builds a PDP for each request, either from
   the entitlement policy cache or from a targeted policy read.
 - Relationship engine adapter: service/internal/access/v2/relations.go
-  projects attribute definitions into Plot scopes, then evaluates the rules
+  projects policy into Plot scopes (one per hierarchy definition, one per
+  value of any other rule), then evaluates the rules
   against the paths Plot returns (ADR-0002).
 - Plot relations client: service/internal/plotrelations runs the
   plot-relations sidecar from the Rutter monorepo and speaks protocol v1 to it
@@ -25,6 +26,11 @@
   relationship engine when relationship_engine is configured. This covers decisions and
   entitlement listings, with an entity or a registered resource value as the
   subject (ADR-0002, ADR-0003).
+- Capability demo: test/keep-plot-demo runs against a live platform and checks
+  each claim it makes: both containers, byte-level integrity, the path behind
+  each grant and denial, revocation at a new revision, and fail-closed engine
+  failure. why.sh explains recent decisions from the audit log. otdfctl
+  encrypt --container keep|zip selects the container.
 
 ## Flows
 
