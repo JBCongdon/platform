@@ -178,6 +178,40 @@ func (s *TDFSuite) Test_KeepContainer_Tamper() {
 		_, err := s.keepLoad(tdf.Bytes()[:obj.size-1])
 		s.Require().Error(err)
 	})
+
+	// mimeType is outside the policy binding and the payload tags, so only the container can
+	// notice an edit to it. Keep refuses the file; the ZIP reader does not check its CRC-32
+	// and decrypts with the edited value. test/keep-plot-demo shows the same contrast live.
+	s.Run("unbound manifest field", func() {
+		for _, test := range []struct {
+			container TDFContainer
+			refused   bool
+		}{
+			{container: TDFContainerKeep, refused: true},
+			{container: TDFContainerZIP, refused: false},
+		} {
+			var out bytes.Buffer
+			_, err := s.sdk.CreateTDF(&out, bytes.NewReader(plain),
+				s.keepOpts(WithContainer(test.container), WithMimeType("text/plain"))...)
+			s.Require().NoError(err)
+			b := out.Bytes()
+			at := bytes.Index(b, []byte(`"text/plain"`))
+			s.Require().Positive(at)
+			b[at+len(`"text/plai`)] = 'N'
+
+			r, err := s.keepLoad(b)
+			if test.refused {
+				s.Require().ErrorContains(err, "hash mismatch")
+				continue
+			}
+			s.Require().NoError(err)
+			s.Equal("text/plaiN", r.Manifest().MimeType)
+			var got bytes.Buffer
+			_, err = r.WriteTo(&got)
+			s.Require().NoError(err)
+			s.Equal(plain, got.Bytes())
+		}
+	})
 }
 
 func TestChunkedKeepRoundTrip(t *testing.T) {
