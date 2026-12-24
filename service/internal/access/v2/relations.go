@@ -29,7 +29,8 @@ const (
 	relationEdgeDominates = "dominates" // hierarchy value -> next lower value
 	relationGrantPrefix   = "grants:"   // subject mapping or entity -> attribute value, per action
 
-	relationScopePrefix   = "definition:"
+	relationScopePrefix   = "definition:"      // scope of a hierarchy definition
+	relationValueScope    = "attribute-value:" // scope of one value of any other rule
 	relationValuePrefix   = "value:"
 	relationMappingPrefix = "subject-mapping:"
 	relationEntityPrefix  = "entity:"
@@ -217,46 +218,75 @@ func indexRegisteredGrants(byFQN map[string]*policy.RegisteredResourceValue) map
 	return index
 }
 
-// projectDefinition projects one attribute definition, its values, their subject mappings,
-// registered resource grants and hierarchy order into a Plot scope. Subject condition sets stay in
-// Go: they are predicates over entity claims, not relationships. Values carried by the request but
-// missing from the definition's value list (a subject mapping on an unlisted value) are included.
+// scopeBuilder accumulates one Plot scope.
+type scopeBuilder struct {
+	projectedScope
+	seen map[string]bool
+}
+
+func newScopeBuilder(id string) *scopeBuilder {
+	return &scopeBuilder{
+		projectedScope: projectedScope{
+			scope:  plotrelations.Scope{ID: id},
+			grants: make(map[string]*policy.Action),
+			depth:  relationBaseDepth,
+		},
+		seen: make(map[string]bool),
+	}
+}
+
+func (b *scopeBuilder) node(id, label string) {
+	if !b.seen[id] {
+		b.seen[id] = true
+		b.scope.Nodes = append(b.scope.Nodes, plotrelations.Node{ID: id, Label: label})
+	}
+}
+
+func (b *scopeBuilder) grant(source, target string, action *policy.Action) {
+	grant := grantEdgeType(action)
+	b.grants[grant] = action
+	b.scope.Edges = append(b.scope.Edges, plotrelations.Edge{Source: source, Type: grant, Target: target})
+}
+
+// projectValue adds one attribute value, its subject mappings and its registered resource grants.
+// Subject condition sets stay in Go: they are predicates over entity claims, not relationships.
+func (p *PolicyDecisionPoint) projectValue(b *scopeBuilder, valueFQN string) {
+	valueNode := relationValuePrefix + valueFQN
+	b.node(valueNode, "attribute-value")
+	for index, sm := range p.allEntitleableAttributesByValueFQN[valueFQN].GetValue().GetSubjectMappings() {
+		mappingNode := subjectMappingNode(valueFQN, index, sm)
+		b.node(mappingNode, "subject-mapping")
+		for _, action := range sm.GetActions() {
+			b.grant(mappingNode, valueNode, action)
+		}
+	}
+	for _, rg := range p.registeredGrants[valueFQN] {
+		node := registeredResourceNode(rg.subjectFQN, valueFQN)
+		b.node(node, "registered-resource")
+		b.grant(node, valueNode, rg.action)
+	}
+}
+
+// projectDefinition projects one attribute definition into the Plot scopes that hold it.
+//
+// A hierarchy is one scope, because its dominance edges join its values and Plot keeps every edge
+// inside one scope; policy reads always return a hierarchy with all of its values. Any other rule
+// is one scope per value. A request-scoped PDP knows only the values the request names, so a
+// definition-wide scope would be rewritten with a different subset by each request, and the
+// revision would move without any policy change. A value scope is complete whenever it is
+// projected, so the graph changes only when policy does.
+//
+// The scopes of the other layout are sent empty, which releases their nodes if the definition's
+// rule changed and costs nothing otherwise. Values carried by the request but missing from the
+// definition's value list (a subject mapping on an unlisted value) are included.
 func (p *PolicyDecisionPoint) projectDefinition(
 	definition *policy.Attribute,
 	requested map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue,
-) projectedScope {
-	projected := projectedScope{
-		scope:  plotrelations.Scope{ID: relationScopePrefix + definition.GetFqn()},
-		grants: make(map[string]*policy.Action),
-		depth:  relationBaseDepth,
-	}
-	seen := make(map[string]bool)
-	addNode := func(id, label string) {
-		if !seen[id] {
-			seen[id] = true
-			projected.scope.Nodes = append(projected.scope.Nodes, plotrelations.Node{ID: id, Label: label})
-		}
-	}
-	addGrant := func(source, target string, action *policy.Action) {
-		grant := grantEdgeType(action)
-		projected.grants[grant] = action
-		projected.scope.Edges = append(projected.scope.Edges, plotrelations.Edge{Source: source, Type: grant, Target: target})
-	}
-
+) []projectedScope {
 	ordered := definition.GetValues()
 	valueFQNs := make([]string, 0, len(ordered))
 	for _, value := range ordered {
 		valueFQNs = append(valueFQNs, value.GetFqn())
-	}
-	if definition.GetRule() == policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_HIERARCHY {
-		for i := 1; i < len(ordered); i++ {
-			projected.scope.Edges = append(projected.scope.Edges, plotrelations.Edge{
-				Source: relationValuePrefix + ordered[i-1].GetFqn(),
-				Type:   relationEdgeDominates,
-				Target: relationValuePrefix + ordered[i].GetFqn(),
-			})
-		}
-		projected.depth = relationBaseDepth + max(len(ordered)-1, 0)
 	}
 	for _, fqn := range slices.Sorted(maps.Keys(requested)) {
 		if requested[fqn].GetAttribute().GetFqn() == definition.GetFqn() && !slices.Contains(valueFQNs, fqn) {
@@ -264,23 +294,32 @@ func (p *PolicyDecisionPoint) projectDefinition(
 		}
 	}
 
-	for _, valueFQN := range valueFQNs {
-		valueNode := relationValuePrefix + valueFQN
-		addNode(valueNode, "attribute-value")
-		for index, sm := range p.allEntitleableAttributesByValueFQN[valueFQN].GetValue().GetSubjectMappings() {
-			mappingNode := subjectMappingNode(valueFQN, index, sm)
-			addNode(mappingNode, "subject-mapping")
-			for _, action := range sm.GetActions() {
-				addGrant(mappingNode, valueNode, action)
-			}
+	if definition.GetRule() != policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_HIERARCHY {
+		scopes := make([]projectedScope, 0, len(valueFQNs)+1)
+		scopes = append(scopes, newScopeBuilder(relationScopePrefix+definition.GetFqn()).projectedScope)
+		for _, valueFQN := range valueFQNs {
+			b := newScopeBuilder(relationValueScope + valueFQN)
+			p.projectValue(b, valueFQN)
+			scopes = append(scopes, b.projectedScope)
 		}
-		for _, rg := range p.registeredGrants[valueFQN] {
-			node := registeredResourceNode(rg.subjectFQN, valueFQN)
-			addNode(node, "registered-resource")
-			addGrant(node, valueNode, rg.action)
-		}
+		return scopes
 	}
-	return projected
+
+	b := newScopeBuilder(relationScopePrefix + definition.GetFqn())
+	for i := 1; i < len(ordered); i++ {
+		b.scope.Edges = append(b.scope.Edges, plotrelations.Edge{
+			Source: relationValuePrefix + ordered[i-1].GetFqn(),
+			Type:   relationEdgeDominates,
+			Target: relationValuePrefix + ordered[i].GetFqn(),
+		})
+	}
+	b.depth = relationBaseDepth + max(len(ordered)-1, 0)
+	scopes := make([]projectedScope, 0, len(valueFQNs)+1)
+	for _, valueFQN := range valueFQNs {
+		p.projectValue(b, valueFQN)
+		scopes = append(scopes, newScopeBuilder(relationValueScope+valueFQN).projectedScope)
+	}
+	return append(scopes, b.projectedScope)
 }
 
 // projectScopes projects each definition once, returning the scopes to sync, every grant edge type
@@ -298,10 +337,11 @@ func (p *PolicyDecisionPoint) projectScopes(
 			continue
 		}
 		projected[definition.GetFqn()] = true
-		scope := p.projectDefinition(definition, requested)
-		sync = append(sync, scope.scope)
-		maps.Copy(grants, scope.grants)
-		depth = max(depth, scope.depth)
+		for _, scope := range p.projectDefinition(definition, requested) {
+			sync = append(sync, scope.scope)
+			maps.Copy(grants, scope.grants)
+			depth = max(depth, scope.depth)
+		}
 	}
 	slices.SortFunc(sync, func(a, b plotrelations.Scope) int { return strings.Compare(a.ID, b.ID) })
 	return sync, grants, min(depth, relationMaxDepth)

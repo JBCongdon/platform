@@ -193,6 +193,85 @@ func testRelationEvidenceAndRevocation(t *testing.T, engine plotrelations.Engine
 	require.True(t, moved.Results[0].Entitled)
 }
 
+// TestRelationshipEngineRequestScopedPolicy checks that request-scoped PDPs, which know only the
+// values their request names, do not rewrite each other's projection: the revision moves only when
+// policy does, and a definition's rule can change without stranding node ownership.
+func TestRelationshipEngineRequestScopedPolicy(t *testing.T) {
+	for name, engine := range relationEngines() {
+		t.Run(name, func(t *testing.T) { testRequestScopedPolicy(t, engine(t)) })
+	}
+}
+
+func testRequestScopedPolicy(t *testing.T, engine plotrelations.Engine) {
+	ctx := t.Context()
+	const (
+		ns      = "https://example.org"
+		project = ns + "/attr/project"
+		apollo  = project + "/value/apollo"
+		gemini  = project + "/value/gemini"
+		level   = ns + "/attr/level"
+		top     = level + "/value/top"
+		low     = level + "/value/low"
+	)
+	namespace := &policy.Namespace{Fqn: ns, Name: "example.org"}
+	mappings := []*policy.SubjectMapping{
+		relationTestMapping("sm-apollo", apollo, ".project", "apollo", "read"),
+		relationTestMapping("sm-top", top, ".clearance", "top", "read"),
+	}
+	entity := relationTestEntity(t, map[string]any{"project": "apollo", "clearance": "top"})
+	levelRule := policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_HIERARCHY
+
+	// decide builds a PDP the way the targeted policy read does: the anyOf definition lists only the
+	// requested value, the hierarchy lists every value, and only their subject mappings are loaded.
+	decide := func(projectValue string) *ResourceDecision {
+		definitions := []*policy.Attribute{
+			{
+				Fqn: project, Rule: policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF, Namespace: namespace,
+				Values: []*policy.Value{{Fqn: projectValue}},
+			},
+			{
+				Fqn: level, Rule: levelRule, Namespace: namespace,
+				Values: []*policy.Value{{Fqn: top}, {Fqn: low}},
+			},
+		}
+		var loaded []*policy.SubjectMapping
+		for _, sm := range mappings {
+			if fqn := sm.GetAttributeValue().GetFqn(); fqn == projectValue || strings.HasPrefix(fqn, level+"/") {
+				loaded = append(loaded, sm)
+			}
+		}
+		pdp, err := NewPolicyDecisionPoint(ctx, logger.CreateTestLogger(), definitions, loaded, nil, false, false,
+			WithRelationshipEngine(engine))
+		require.NoError(t, err)
+		decision, _, err := pdp.GetDecision(ctx, entity, relationTestAction("read"), []*authz.Resource{{
+			EphemeralId: "doc",
+			Resource:    &authz.Resource_AttributeValues_{AttributeValues: &authz.Resource_AttributeValues{Fqns: []string{projectValue, low}}},
+		}})
+		require.NoError(t, err)
+		require.Len(t, decision.Results, 1)
+		return &decision.Results[0]
+	}
+
+	require.True(t, decide(apollo).Entitled)
+	// The first projection of gemini may add its value to the graph; after that, alternating
+	// requests read one unchanged graph.
+	require.False(t, decide(gemini).Entitled)
+	settled := decide(apollo)
+	require.True(t, settled.Entitled)
+	for _, value := range []string{gemini, apollo, gemini} {
+		again := decide(value)
+		require.Equal(t, settled.RelationEvidence.Revision, again.RelationEvidence.Revision, value)
+		require.Equal(t, settled.RelationEvidence.Digest, again.RelationEvidence.Digest, value)
+	}
+
+	// Changing the hierarchy to anyOf moves its values into value scopes and back again; decide
+	// fails if a sync is refused. Without dominance, holding top no longer entitles low.
+	levelRule = policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF
+	require.False(t, decide(apollo).Entitled)
+	levelRule = policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_HIERARCHY
+	require.True(t, decide(apollo).Entitled)
+}
+
 func TestRelationshipEngineFailsClosed(t *testing.T) {
 	ctx := t.Context()
 	const def = "https://example.org/attr/a"
@@ -451,7 +530,12 @@ func (f *fakeRelations) applySync(scopes []plotrelations.Scope) (bool, error) {
 		if fingerprint(f.scopes[scope.ID]) != fingerprint(scope) {
 			changed = true
 		}
-		next[scope.ID] = scope
+		// As in Plot, an empty scope is an absent one.
+		if len(scope.Nodes) == 0 && len(scope.Edges) == 0 {
+			delete(next, scope.ID)
+		} else {
+			next[scope.ID] = scope
+		}
 	}
 	if changed {
 		f.scopes = next

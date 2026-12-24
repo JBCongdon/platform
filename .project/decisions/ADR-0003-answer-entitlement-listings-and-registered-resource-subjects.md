@@ -30,8 +30,8 @@ one scope (Rutter ADR-0284).
 Option A.
 
 - A registered resource value's grant on an attribute value becomes a node
-  named registered-resource:SUBJECT@VALUE inside that value's definition
-  scope. It has one grant edge per action. Every lookup FQN, including the
+  named registered-resource:SUBJECT@VALUE inside the scope that holds the
+  value (ADR-0002). It has one grant edge per action. Every lookup FQN, including the
   legacy FQN without a namespace, is a subject.
 - A registered resource value acting as the subject reaches its grant nodes
   through request-only matched edges. Deactivated values are skipped. A grant

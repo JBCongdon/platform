@@ -29,8 +29,17 @@ must decide above Plot.
 
 Option A, using the plot-relations sidecar (Rutter ADR-0284).
 
-- Each attribute definition the decision needs is projected into one scope.
-  Value nodes are linked to their subject-mapping nodes by grant edges, one
+- Each hierarchy definition the decision needs is projected into one scope.
+  Each value of any other rule gets its own scope. Plot keeps every edge
+  inside one scope, so a hierarchy's dominance edges need all its values
+  together. Policy reads always return a hierarchy complete. A request-scoped
+  PDP knows only the anyOf and allOf values its request names. A scope per
+  value is therefore complete whenever it is synced, and the revision moves
+  only when policy does. Each sync also sends the other layout's scopes
+  empty, so a rule change cannot strand node ownership. (Corrected
+  2026-12-24. Per-definition scopes for every rule were rewritten with a
+  different subset by each request, so the revision moved without any policy
+  change. Decisions were unaffected.) Value nodes are linked to their subject-mapping nodes by grant edges, one
   per action. The edge type `grants:<name>` carries the action id and
   namespace when those are set. A hierarchy becomes `dominates` edges from
   each value to the next lower one. A subject-mapping node includes its value
