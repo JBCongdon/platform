@@ -11,7 +11,7 @@ One current state per objective. Older states move to `.project/archive/status-h
 
 ### Replace the TDF ZIP container wrapper with Keep and use Plot as the authorization decision engine
 
-State: Both halves implemented and pushed to JBCongdon/platform branch keep-container (fe50b93b). Keep: the SDK writes Keep by default (ADR-0001). Plot: the authorization PDP reads attribute entitlement from Plot relationship paths through the plot-relations sidecar (ADR-0002; Rutter ADR-0284, b7091db8). It is opt-in, fails closed, and records the revision and digest on each decision. Not wired: GetEntitlements and GetDecisionRegisteredResource.
+State: Working end to end against a live platform (Keycloak, Postgres, KAS, authorization v2 with relationship_engine plot), on JBCongdon/platform keep-container. otdfctl writes Keep TDFs (KEEP magic; Rust keep verify ok). Results: decrypt works through a hierarchy grant (Plot path top>mid>low) and an allOf across two attributes; a project the entity lacks is refused with 403. Deleting a subject mapping revokes access without a restart. Killing the Plot sidecar fails closed for one request, then it restarts. The e2e run found that GetTdfType rejected Keep TDFs; fixed. Not wired: GetEntitlements and GetDecisionRegisteredResource.
 
 Updated: 2026-12-24
 
