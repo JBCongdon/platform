@@ -39,3 +39,9 @@
 - The plot-relations sidecar is a local child process that the operator
   configures. Its answers are evidence. OpenTDF decides, and fails closed with
   ErrRelationshipEngine when the engine is unavailable or misbehaves.
+
+## Repositories
+
+- The working fork is JBCongdon/platform (remote `upstream`, branch
+  keep-container). opentdf/platform is the fetch-only remote `opentdf`;
+  nothing is pushed or proposed there.
