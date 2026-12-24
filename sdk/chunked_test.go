@@ -530,7 +530,7 @@ type chunkedFakeKAS struct {
 
 // newChunkedFakeKAS starts an httptest server hosting a fake KAS with
 // a freshly-generated RSA-2048 keypair.
-func newChunkedFakeKAS(t *testing.T) *chunkedFakeKAS {
+func newChunkedFakeKAS(t testing.TB) *chunkedFakeKAS {
 	t.Helper()
 	pair, err := ocrypto.NewRSAKeyPair(2048)
 	require.NoError(t, err)
@@ -685,7 +685,7 @@ func (k *chunkedFakeKAS) simpleKey() *policy.SimpleKasKey {
 // reaches the fake through the manifest. Pass the fake's URL to
 // WithChunkedDefaultKAS when writing and WithKasAllowlist when
 // reading.
-func newChunkedTestSDK(t *testing.T) SDK {
+func newChunkedTestSDK(t testing.TB) SDK {
 	t.Helper()
 	ats := getTokenSource(t)
 	return SDK{
