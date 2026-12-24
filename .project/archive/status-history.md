@@ -2,6 +2,14 @@
 
 Archived by Rutter, newest first. Agents read this only when a task depends on older history.
 
+## 2026-12-24 22:10 UTC — superseded
+
+##### Replace the TDF ZIP container wrapper with Keep and use Plot as the authorization decision engine
+
+State: Working end to end against a live platform (Keycloak, Postgres, KAS, authorization v2 with relationship_engine plot), on the fork branch keep-container. otdfctl writes Keep TDFs (KEEP magic; Rust keep verify ok). Results: decrypt works through a hierarchy grant (Plot path top, mid, low) and an allOf across two attributes; a project the entity lacks is refused with 403. Deleting a subject mapping revokes access without a restart. Killing the Plot sidecar fails closed for one request, then it restarts. The e2e run found that GetTdfType rejected Keep TDFs; fixed. Not wired: GetEntitlements and GetDecisionRegisteredResource.
+
+Updated: 2026-12-24
+
 ## 2026-12-24 21:15 UTC — superseded
 
 ##### Replace the TDF ZIP container wrapper with Keep and use Plot as the authorization decision engine

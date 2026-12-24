@@ -11,7 +11,7 @@ One current state per objective. Older states move to `.project/archive/status-h
 
 ### Replace the TDF ZIP container wrapper with Keep and use Plot as the authorization decision engine
 
-State: Working end to end against a live platform (Keycloak, Postgres, KAS, authorization v2 with relationship_engine plot), on the fork branch keep-container. otdfctl writes Keep TDFs (KEEP magic; Rust keep verify ok). Results: decrypt works through a hierarchy grant (Plot path top, mid, low) and an allOf across two attributes; a project the entity lacks is refused with 403. Deleting a subject mapping revokes access without a restart. Killing the Plot sidecar fails closed for one request, then it restarts. The e2e run found that GetTdfType rejected Keep TDFs; fixed. Not wired: GetEntitlements and GetDecisionRegisteredResource.
+State: Complete. Every TDF writer defaults to Keep, ZIP is an opt-out, and ZIP reads stay supported (ADR-0004). Every entitlement path (decisions, registered resource decisions, GetEntitlements, GetEntitlementsRegisteredResource) uses Plot when relationship_engine is configured (ADR-0003). Benchmarks against dd44d5e5 are in .project/benchmarks/2026-12-24-original-vs-replaced.md. Keep writes at about half of ZIP's throughput (BLAKE3 tree), decrypts 9 to 18 percent slower without the rewrap, and serves random reads 42 percent faster. A Plot decision costs 0.4 to 1.1 ms against 12 to 174 us in process. The in-process path is unchanged.
 
 Updated: 2026-12-24
 
