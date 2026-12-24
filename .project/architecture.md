@@ -4,12 +4,38 @@
 
 ## Components
 
-- TBD
+- SDK container seam: sdk/tdf_container.go chooses how TDF bytes are wrapped.
+  Keep (sdk/internal/keepstream) is the default for CreateTDF; ZIP
+  (sdk/internal/zipstream) remains available, and readers detect either
+  format (ADR-0001).
+- Policy decision point (PDP): service/internal/access/v2. The
+  PolicyDecisionPoint evaluates subject mappings and applies the anyOf, allOf
+  and hierarchy rules. JustInTimePDP builds a PDP for each request, either from
+  the entitlement policy cache or from a targeted policy read.
+- Relationship engine adapter: service/internal/access/v2/relations.go
+  projects attribute definitions into Plot scopes, then evaluates the rules
+  against the paths Plot returns (ADR-0002).
+- Plot relations client: service/internal/plotrelations runs the
+  plot-relations sidecar from the Rutter monorepo and speaks protocol v1 to it
+  (Rutter ADR-0284).
+- Authorization service: service/authorization/v2. GetDecision,
+  GetDecisionMultiResource and GetDecisionBulk use the Plot relationship
+  engine when relationship_engine is configured. GetEntitlements and
+  GetDecisionRegisteredResource keep their in-process evaluation.
 
 ## Flows
 
-- TBD
+- Decision with Plot:
+  1. Resolve the resource's attribute values.
+  2. Evaluate subject condition sets in Go.
+  3. Send one reach query to Plot per required namespace. The query carries
+     the projected scopes and request-only overlays.
+  4. Apply the rules to the returned paths.
+  5. Attach RelationEvidence (revision, digest, paths) to the decision and the
+     audit record.
 
 ## Trust Boundaries
 
-- TBD
+- The plot-relations sidecar is a local child process that the operator
+  configures. Its answers are evidence. OpenTDF decides, and fails closed with
+  ErrRelationshipEngine when the engine is unavailable or misbehaves.
