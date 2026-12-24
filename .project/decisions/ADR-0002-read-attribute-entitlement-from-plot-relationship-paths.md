@@ -54,9 +54,8 @@ Option A, using the plot-relations sidecar (Rutter ADR-0284).
   decision.
 - Opt-in. With authorization `relationship_engine.engine: plot` and a
   `command` set, the service starts one long-lived sidecar. Without it,
-  decisions are unchanged. GetEntitlements keeps the in-process
-  enumeration, because Plot reachability answers per-value questions.
-  GetDecisionRegisteredResource is not wired yet.
+  decisions are unchanged. Entitlement listings and registered resource
+  subjects were added later by ADR-0003.
 
 ## Consequences
 
@@ -69,10 +68,8 @@ Option A, using the plot-relations sidecar (Rutter ADR-0284).
   policy changes.
 - The sidecar holds history in memory only. Revisions are comparable within
   one process lifetime, and digests identify content across restarts.
-- GetEntitlements does not use Plot, and neither does
-  GetDecisionRegisteredResource (a registered resource value acting as the
-  subject). Registered resources used as decision resources do use Plot,
-  through the attribute values they resolve to.
+- ADR-0003 extends this to GetEntitlements and to registered resource
+  values acting as subjects.
 
 ## Rollback
 

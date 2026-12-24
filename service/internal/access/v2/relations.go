@@ -17,6 +17,7 @@ import (
 	"github.com/opentdf/platform/service/internal/plotrelations"
 	"github.com/opentdf/platform/service/internal/subjectmappingbuiltin"
 	"github.com/opentdf/platform/service/logger"
+	"google.golang.org/protobuf/proto"
 )
 
 // Relationship projection vocabulary. Plot stores these as opaque strings; the
@@ -32,6 +33,8 @@ const (
 	relationValuePrefix   = "value:"
 	relationMappingPrefix = "subject-mapping:"
 	relationEntityPrefix  = "entity:"
+	// A registered resource value acting as a subject, and its grant nodes.
+	relationRegisteredPrefix = "registered-resource:"
 
 	// Base path length entity -> subject mapping -> value, before hierarchy hops.
 	relationBaseDepth = 2
@@ -58,8 +61,8 @@ type RelationPath struct {
 }
 
 // WithRelationshipEngine makes attribute rules read entitlement from the engine's relationship
-// paths instead of an in-process entitlements map. Registered-resource entities and subject
-// condition evaluation are unchanged.
+// paths instead of an in-process entitlements map, for decisions and entitlement listings, with
+// entities or registered resource values as subjects. Subject conditions are still evaluated in Go.
 func WithRelationshipEngine(engine plotrelations.Engine) PDPOption {
 	return func(o *pdpOptions) {
 		o.relations = engine
@@ -188,14 +191,39 @@ func subjectMappingNode(valueFQN string, index int, sm *policy.SubjectMapping) s
 	return fmt.Sprintf("%s#%d@%s", relationMappingPrefix, index, valueFQN)
 }
 
-// projectDefinition projects one attribute definition, its values, their subject mappings and
-// hierarchy order into a Plot scope. Subject condition sets stay in Go: they are predicates over
-// entity claims, not relationships. Values carried by the decision but missing from the
-// definition's value list (a subject mapping on an unlisted value) are included as well.
-func projectDefinition(
+// registeredGrant is one action a registered resource value holds on an attribute value.
+type registeredGrant struct {
+	subjectFQN string
+	action     *policy.Action
+}
+
+// registeredResourceNode names the node through which a registered resource value, acting as a
+// subject, holds grants on one attribute value. Like a subject mapping node it lives in the
+// definition's scope; only the subject's matched edge to it is request data.
+func registeredResourceNode(subjectFQN, valueFQN string) string {
+	return relationRegisteredPrefix + subjectFQN + "@" + valueFQN
+}
+
+// indexRegisteredGrants inverts registered resource values into grants per attribute value, so a
+// definition projection can include them. Every lookup key (including legacy FQNs) is a subject.
+func indexRegisteredGrants(byFQN map[string]*policy.RegisteredResourceValue) map[string][]registeredGrant {
+	index := make(map[string][]registeredGrant)
+	for _, subjectFQN := range slices.Sorted(maps.Keys(byFQN)) {
+		for _, aav := range byFQN[subjectFQN].GetActionAttributeValues() {
+			valueFQN := aav.GetAttributeValue().GetFqn()
+			index[valueFQN] = append(index[valueFQN], registeredGrant{subjectFQN: subjectFQN, action: aav.GetAction()})
+		}
+	}
+	return index
+}
+
+// projectDefinition projects one attribute definition, its values, their subject mappings,
+// registered resource grants and hierarchy order into a Plot scope. Subject condition sets stay in
+// Go: they are predicates over entity claims, not relationships. Values carried by the request but
+// missing from the definition's value list (a subject mapping on an unlisted value) are included.
+func (p *PolicyDecisionPoint) projectDefinition(
 	definition *policy.Attribute,
-	decisionable map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue,
-	entitleable map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue,
+	requested map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue,
 ) projectedScope {
 	projected := projectedScope{
 		scope:  plotrelations.Scope{ID: relationScopePrefix + definition.GetFqn()},
@@ -208,6 +236,11 @@ func projectDefinition(
 			seen[id] = true
 			projected.scope.Nodes = append(projected.scope.Nodes, plotrelations.Node{ID: id, Label: label})
 		}
+	}
+	addGrant := func(source, target string, action *policy.Action) {
+		grant := grantEdgeType(action)
+		projected.grants[grant] = action
+		projected.scope.Edges = append(projected.scope.Edges, plotrelations.Edge{Source: source, Type: grant, Target: target})
 	}
 
 	ordered := definition.GetValues()
@@ -225,8 +258,8 @@ func projectDefinition(
 		}
 		projected.depth = relationBaseDepth + max(len(ordered)-1, 0)
 	}
-	for fqn, attributeAndValue := range decisionable {
-		if attributeAndValue.GetAttribute().GetFqn() == definition.GetFqn() && !slices.Contains(valueFQNs, fqn) {
+	for _, fqn := range slices.Sorted(maps.Keys(requested)) {
+		if requested[fqn].GetAttribute().GetFqn() == definition.GetFqn() && !slices.Contains(valueFQNs, fqn) {
 			valueFQNs = append(valueFQNs, fqn)
 		}
 	}
@@ -234,101 +267,230 @@ func projectDefinition(
 	for _, valueFQN := range valueFQNs {
 		valueNode := relationValuePrefix + valueFQN
 		addNode(valueNode, "attribute-value")
-		for index, sm := range entitleable[valueFQN].GetValue().GetSubjectMappings() {
+		for index, sm := range p.allEntitleableAttributesByValueFQN[valueFQN].GetValue().GetSubjectMappings() {
 			mappingNode := subjectMappingNode(valueFQN, index, sm)
 			addNode(mappingNode, "subject-mapping")
 			for _, action := range sm.GetActions() {
-				grant := grantEdgeType(action)
-				projected.grants[grant] = action
-				projected.scope.Edges = append(projected.scope.Edges, plotrelations.Edge{Source: mappingNode, Type: grant, Target: valueNode})
+				addGrant(mappingNode, valueNode, action)
 			}
+		}
+		for _, rg := range p.registeredGrants[valueFQN] {
+			node := registeredResourceNode(rg.subjectFQN, valueFQN)
+			addNode(node, "registered-resource")
+			addGrant(node, valueNode, rg.action)
 		}
 	}
 	return projected
 }
 
-// matchedSubjectMappingNodes evaluates subject condition sets against the entity, exactly as
-// EvaluateSubjectMappingsWithActions does, and returns the projection nodes of those that matched.
-func matchedSubjectMappingNodes(
-	decisionable map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue,
-	entityRepresentation *entityresolutionV2.EntityRepresentation,
-) ([]string, error) {
-	valueFQNs := make([]string, 0, len(decisionable))
-	for fqn := range decisionable {
-		valueFQNs = append(valueFQNs, fqn)
+// projectScopes projects each definition once, returning the scopes to sync, every grant edge type
+// they contain and the path depth their hierarchies need.
+func (p *PolicyDecisionPoint) projectScopes(
+	definitions []*policy.Attribute,
+	requested map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue,
+) ([]plotrelations.Scope, map[string]*policy.Action, int) {
+	grants := make(map[string]*policy.Action)
+	depth := relationBaseDepth
+	projected := make(map[string]bool)
+	var sync []plotrelations.Scope
+	for _, definition := range definitions {
+		if definition == nil || projected[definition.GetFqn()] {
+			continue
+		}
+		projected[definition.GetFqn()] = true
+		scope := p.projectDefinition(definition, requested)
+		sync = append(sync, scope.scope)
+		maps.Copy(grants, scope.grants)
+		depth = max(depth, scope.depth)
 	}
-	slices.Sort(valueFQNs)
+	slices.SortFunc(sync, func(a, b plotrelations.Scope) int { return strings.Compare(a.ID, b.ID) })
+	return sync, grants, min(depth, relationMaxDepth)
+}
 
+// relationSubject is who a query reaches from: its node, the projected grant nodes it satisfies
+// (matched subject mappings, or its own registered resource grants) and grants that exist only for
+// this request (direct and dynamic entitlements, or caller-supplied subject mappings).
+type relationSubject struct {
+	node    string
+	matched []string
+	direct  map[string][]*policy.Action
+}
+
+func (s relationSubject) empty() bool {
+	return len(s.matched) == 0 && len(s.direct) == 0
+}
+
+// overlay returns the subject's request-only edges and the grant edge types they introduce.
+func (s relationSubject) overlay() ([]plotrelations.Edge, map[string]*policy.Action) {
+	edges := make([]plotrelations.Edge, 0, len(s.matched)+len(s.direct))
+	for _, node := range s.matched {
+		edges = append(edges, plotrelations.Edge{Source: s.node, Type: relationEdgeMatched, Target: node})
+	}
+	grants := make(map[string]*policy.Action)
+	for _, fqn := range slices.Sorted(maps.Keys(s.direct)) {
+		for _, a := range s.direct[fqn] {
+			grant := grantEdgeType(a)
+			grants[grant] = a
+			edges = append(edges, plotrelations.Edge{Source: s.node, Type: grant, Target: relationValuePrefix + fqn})
+		}
+	}
+	return edges, grants
+}
+
+// entitySubject evaluates subject condition sets against the entity, exactly as
+// EvaluateSubjectMappingsWithActions does. A matching mapping that the projection holds becomes a
+// matched edge; one it does not hold (a caller-supplied mapping) becomes a request-only grant.
+func (p *PolicyDecisionPoint) entitySubject(
+	candidates map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue,
+	entityRepresentation *entityresolutionV2.EntityRepresentation,
+	skipValue func(string) bool,
+) (relationSubject, error) {
+	subject := relationSubject{
+		node:   relationEntityPrefix + entityRepresentation.GetOriginalId(),
+		direct: make(map[string][]*policy.Action),
+	}
+	valueFQNs := slices.Sorted(maps.Keys(candidates))
 	matched := make(map[string]bool)
-	nodes := make([]string, 0)
 	for _, entity := range entityRepresentation.GetAdditionalProps() {
 		flattened, err := flattening.Flatten(entity.AsMap())
 		if err != nil {
-			return nil, fmt.Errorf("failure to flatten entity for relationship evaluation: %w", err)
+			return subject, fmt.Errorf("failure to flatten entity for relationship evaluation: %w", err)
 		}
 		for _, valueFQN := range valueFQNs {
-			for index, sm := range decisionable[valueFQN].GetValue().GetSubjectMappings() {
-				node := subjectMappingNode(valueFQN, index, sm)
-				if matched[node] {
+			if skipValue != nil && skipValue(valueFQN) {
+				continue
+			}
+			for index, sm := range candidates[valueFQN].GetValue().GetSubjectMappings() {
+				key := fmt.Sprintf("%s#%d", valueFQN, index)
+				if matched[key] {
 					continue
 				}
-				ok := true
-				for _, subjectSet := range sm.GetSubjectConditionSet().GetSubjectSets() {
-					result, err := subjectmappingbuiltin.EvaluateSubjectSet(subjectSet, flattened)
-					if err != nil {
-						return nil, err
-					}
-					if !result {
-						ok = false
-						break
-					}
+				ok, err := subjectSetsMatch(sm, flattened)
+				if err != nil {
+					return subject, err
 				}
-				if ok {
-					matched[node] = true
-					nodes = append(nodes, node)
+				if !ok {
+					continue
+				}
+				matched[key] = true
+				if node, projected := p.projectedMappingNode(valueFQN, sm); projected {
+					subject.matched = append(subject.matched, node)
+				} else {
+					subject.direct[valueFQN] = append(subject.direct[valueFQN], sm.GetActions()...)
 				}
 			}
 		}
 	}
-	return nodes, nil
+	return subject, nil
 }
 
-// reachRelations asks Plot which decisionable attribute values the entity can reach, once per
-// required namespace, syncing the definition scopes the answer depends on in the same request.
+func subjectSetsMatch(sm *policy.SubjectMapping, flattened flattening.Flattened) (bool, error) {
+	for _, subjectSet := range sm.GetSubjectConditionSet().GetSubjectSets() {
+		result, err := subjectmappingbuiltin.EvaluateSubjectSet(subjectSet, flattened)
+		if err != nil {
+			return false, err
+		}
+		if !result {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// projectedMappingNode finds the node the projection gives a subject mapping on a value.
+func (p *PolicyDecisionPoint) projectedMappingNode(valueFQN string, sm *policy.SubjectMapping) (string, bool) {
+	for index, candidate := range p.allEntitleableAttributesByValueFQN[valueFQN].GetValue().GetSubjectMappings() {
+		if candidate == sm || (sm.GetId() != "" && candidate.GetId() == sm.GetId()) || proto.Equal(candidate, sm) {
+			return subjectMappingNode(valueFQN, index, candidate), true
+		}
+	}
+	return "", false
+}
+
+// registeredSubject is a registered resource value acting as a subject: it reaches its own grant
+// nodes, except on deactivated values, which are dropped as in the in-process path. A grant on a
+// value whose definition is not in policy has no scope to live in, so it is a request-only grant.
+func (p *PolicyDecisionPoint) registeredSubject(ctx context.Context, subjectFQN string, value *policy.RegisteredResourceValue) relationSubject {
+	subject := relationSubject{
+		node:   relationEntityPrefix + relationRegisteredPrefix + subjectFQN,
+		direct: make(map[string][]*policy.Action),
+	}
+	for _, aav := range value.GetActionAttributeValues() {
+		valueFQN := aav.GetAttributeValue().GetFqn()
+		if p.isDeactivatedValueFQN(ctx, valueFQN) {
+			continue
+		}
+		if p.definitionOf(valueFQN, nil) == nil {
+			subject.direct[valueFQN] = append(subject.direct[valueFQN], aav.GetAction())
+			continue
+		}
+		node := registeredResourceNode(subjectFQN, valueFQN)
+		if !slices.Contains(subject.matched, node) {
+			subject.matched = append(subject.matched, node)
+		}
+	}
+	return subject
+}
+
+// reachPinned runs queries that must read one revision: the first syncs, the rest read its revision.
+func (p *PolicyDecisionPoint) reachPinned(
+	ctx context.Context,
+	sync []plotrelations.Scope,
+	requests []plotrelations.ReachRequest,
+) ([]*plotrelations.ReachResponse, uint64, string, error) {
+	responses := make([]*plotrelations.ReachResponse, len(requests))
+	var revision uint64
+	var digest string
+	for i, request := range requests {
+		if i == 0 {
+			request.Sync = sync
+		} else {
+			pinned := revision
+			request.At = &pinned
+		}
+		response, err := p.relations.Reach(ctx, request)
+		if err != nil {
+			return nil, 0, "", fmt.Errorf("%w: %w", ErrRelationshipEngine, err)
+		}
+		if len(response.Results) != len(request.Targets) {
+			return nil, 0, "", fmt.Errorf("%w: %d results for %d targets", ErrRelationshipEngine, len(response.Results), len(request.Targets))
+		}
+		for j, result := range response.Results {
+			if result.Target != request.Targets[j] {
+				return nil, 0, "", fmt.Errorf("%w: result %q for target %q", ErrRelationshipEngine, result.Target, request.Targets[j])
+			}
+		}
+		revision, digest = response.Revision, response.Digest
+		responses[i] = response
+	}
+	return responses, revision, digest, nil
+}
+
+func valueNodes(fqns []string) []string {
+	nodes := make([]string, len(fqns))
+	for i, fqn := range fqns {
+		nodes[i] = relationValuePrefix + fqn
+	}
+	return nodes
+}
+
+// reachRelations asks Plot which decisionable attribute values the subject can reach for the
+// action, once per required namespace, syncing the definition scopes the answer depends on.
 func (p *PolicyDecisionPoint) reachRelations(
 	ctx context.Context,
 	l *logger.Logger,
-	entityRepresentation *entityresolutionV2.EntityRepresentation,
+	subject relationSubject,
 	action *policy.Action,
 	decisionable map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue,
-	supplemental map[string][]*policy.Action,
 ) (*relationReach, error) {
-	matched, err := matchedSubjectMappingNodes(decisionable, entityRepresentation)
-	if err != nil {
-		return nil, err
-	}
-
-	entityNode := relationEntityPrefix + entityRepresentation.GetOriginalId()
-	overlay := make([]plotrelations.Edge, 0, len(matched)+len(supplemental))
-	for _, node := range matched {
-		overlay = append(overlay, plotrelations.Edge{Source: entityNode, Type: relationEdgeMatched, Target: node})
-	}
-	grants := make(map[string]*policy.Action)
-	for fqn, actions := range supplemental {
-		for _, a := range actions {
-			grant := grantEdgeType(a)
-			grants[grant] = a
-			overlay = append(overlay, plotrelations.Edge{Source: entityNode, Type: grant, Target: relationValuePrefix + fqn})
-		}
-	}
+	overlay, grants := subject.overlay()
 
 	// Group targets by the namespace each definition requires for action matching.
 	targetsByNamespace := make(map[string][]string)
-	projected := make(map[string]bool)
-	depth := relationBaseDepth
-	var sync []plotrelations.Scope
+	definitions := make([]*policy.Attribute, 0, len(decisionable))
 	for fqn, attributeAndValue := range decisionable {
 		definition := attributeAndValue.GetAttribute()
+		definitions = append(definitions, definition)
 		namespaceFQN := definition.GetNamespace().GetFqn()
 		targetsByNamespace[namespaceFQN] = append(targetsByNamespace[namespaceFQN], fqn)
 		if definition.GetRule() == policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_HIERARCHY {
@@ -336,22 +498,13 @@ func (p *PolicyDecisionPoint) reachRelations(
 				targetsByNamespace[namespaceFQN] = append(targetsByNamespace[namespaceFQN], value.GetFqn())
 			}
 		}
-		if !projected[definition.GetFqn()] {
-			projected[definition.GetFqn()] = true
-			scope := projectDefinition(definition, decisionable, p.allEntitleableAttributesByValueFQN)
-			sync = append(sync, scope.scope)
-			maps.Copy(grants, scope.grants)
-			depth = max(depth, scope.depth)
-		}
 	}
-	slices.SortFunc(sync, func(a, b plotrelations.Scope) int { return strings.Compare(a.ID, b.ID) })
+	sync, projectedGrants, depth := p.projectScopes(definitions, decisionable)
+	maps.Copy(grants, projectedGrants)
 
-	reach := &relationReach{paths: make(map[string]map[string][]plotrelations.Step)}
-	namespaces := make([]string, 0, len(targetsByNamespace))
-	for ns := range targetsByNamespace {
-		namespaces = append(namespaces, ns)
-	}
-	slices.Sort(namespaces)
+	namespaces := slices.Sorted(maps.Keys(targetsByNamespace))
+	targets := make([][]string, len(namespaces))
+	requests := make([]plotrelations.ReachRequest, len(namespaces))
 	for i, namespaceFQN := range namespaces {
 		edgeTypes := []string{relationEdgeMatched, relationEdgeDominates}
 		for grant, candidate := range grants {
@@ -360,41 +513,26 @@ func (p *PolicyDecisionPoint) reachRelations(
 			}
 		}
 		slices.Sort(edgeTypes)
-
-		targets := slices.Compact(slices.Sorted(slices.Values(targetsByNamespace[namespaceFQN])))
-		nodes := make([]string, len(targets))
-		for j, fqn := range targets {
-			nodes[j] = relationValuePrefix + fqn
-		}
-		request := plotrelations.ReachRequest{
-			Sources:   []string{entityNode},
+		targets[i] = slices.Compact(slices.Sorted(slices.Values(targetsByNamespace[namespaceFQN])))
+		requests[i] = plotrelations.ReachRequest{
+			Sources:   []string{subject.node},
 			Overlay:   overlay,
 			EdgeTypes: edgeTypes,
-			Targets:   nodes,
-			MaxDepth:  min(depth, relationMaxDepth),
+			Targets:   valueNodes(targets[i]),
+			MaxDepth:  depth,
 		}
-		if i == 0 {
-			request.Sync = sync
-		} else {
-			// Later namespaces read the revision the first query synced.
-			revision := reach.revision
-			request.At = &revision
-		}
-		response, err := p.relations.Reach(ctx, request)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrRelationshipEngine, err)
-		}
-		if len(response.Results) != len(targets) {
-			return nil, fmt.Errorf("%w: %d results for %d targets", ErrRelationshipEngine, len(response.Results), len(targets))
-		}
-		reach.revision, reach.digest = response.Revision, response.Digest
-		byValue := make(map[string][]plotrelations.Step, len(targets))
-		for j, result := range response.Results {
-			if result.Target != nodes[j] {
-				return nil, fmt.Errorf("%w: result %q for target %q", ErrRelationshipEngine, result.Target, nodes[j])
-			}
+	}
+	responses, revision, digest, err := p.reachPinned(ctx, sync, requests)
+	if err != nil {
+		return nil, err
+	}
+
+	reach := &relationReach{revision: revision, digest: digest, paths: make(map[string]map[string][]plotrelations.Step)}
+	for i, namespaceFQN := range namespaces {
+		byValue := make(map[string][]plotrelations.Step, len(targets[i]))
+		for j, result := range responses[i].Results {
 			if result.Path != nil {
-				byValue[targets[j]] = result.Path
+				byValue[targets[i][j]] = result.Path
 			}
 		}
 		reach.paths[namespaceFQN] = byValue
@@ -403,9 +541,192 @@ func (p *PolicyDecisionPoint) reachRelations(
 		slog.String("engine", relationEngineName),
 		slog.Uint64("revision", reach.revision),
 		slog.String("digest", reach.digest),
-		slog.Int("matched_subject_mappings", len(matched)),
+		slog.Int("matched", len(subject.matched)),
 	)
 	return reach, nil
+}
+
+// reachEntitlements lists every action the subject holds on the target values: one query per grant
+// edge type, all reading one revision. With comprehensive hierarchy, dominance edges carry each
+// grant to the values below it, as populateLowerValuesIfHierarchy does in process.
+func (p *PolicyDecisionPoint) reachEntitlements(
+	ctx context.Context,
+	l *logger.Logger,
+	subject relationSubject,
+	requested map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue,
+	definitions []*policy.Attribute,
+	targetFQNs []string,
+	comprehensive bool,
+) (map[string][]*policy.Action, error) {
+	entitled := make(map[string][]*policy.Action)
+	if subject.empty() || len(targetFQNs) == 0 {
+		return entitled, nil
+	}
+	overlay, grants := subject.overlay()
+	sync, projectedGrants, depth := p.projectScopes(definitions, requested)
+	maps.Copy(grants, projectedGrants)
+
+	targets := valueNodes(targetFQNs)
+	grantTypes := slices.Sorted(maps.Keys(grants))
+	requests := make([]plotrelations.ReachRequest, len(grantTypes))
+	for i, grant := range grantTypes {
+		edgeTypes := []string{relationEdgeMatched, grant}
+		if comprehensive {
+			edgeTypes = append(edgeTypes, relationEdgeDominates)
+		}
+		slices.Sort(edgeTypes)
+		requests[i] = plotrelations.ReachRequest{
+			Sources:   []string{subject.node},
+			Overlay:   overlay,
+			EdgeTypes: edgeTypes,
+			Targets:   targets,
+			MaxDepth:  depth,
+		}
+	}
+	responses, revision, digest, err := p.reachPinned(ctx, sync, requests)
+	if err != nil {
+		return nil, err
+	}
+	for i, grant := range grantTypes {
+		action := grants[grant]
+		for j, result := range responses[i].Results {
+			if result.Path == nil {
+				continue
+			}
+			fqn := targetFQNs[j]
+			if !slices.ContainsFunc(entitled[fqn], func(a *policy.Action) bool { return a.GetName() == action.GetName() }) {
+				entitled[fqn] = append(entitled[fqn], action)
+			}
+		}
+	}
+	l.DebugContext(ctx, "relationship engine listed entitlements",
+		slog.String("engine", relationEngineName),
+		slog.Uint64("revision", revision),
+		slog.String("digest", digest),
+		slog.Int("grant_types", len(grantTypes)),
+	)
+	return entitled, nil
+}
+
+// entitlementTargets lists the values an entitlement listing can return: the requested values and,
+// with comprehensive hierarchy, every value of their hierarchy definitions.
+func entitlementTargets(definitions []*policy.Attribute, requested []string, comprehensive bool) []string {
+	targets := slices.Clone(requested)
+	if comprehensive {
+		for _, definition := range definitions {
+			if definition.GetRule() == policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_HIERARCHY {
+				for _, value := range definition.GetValues() {
+					targets = append(targets, value.GetFqn())
+				}
+			}
+		}
+	}
+	return slices.Compact(slices.Sorted(slices.Values(targets)))
+}
+
+// definitionsOf returns the policy definition of each value, preferring the PDP's copy.
+func (p *PolicyDecisionPoint) definitionsOf(valueFQNs []string, requested map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue) []*policy.Attribute {
+	seen := make(map[string]bool)
+	definitions := make([]*policy.Attribute, 0)
+	for _, fqn := range valueFQNs {
+		definition := p.definitionOf(fqn, requested)
+		if definition != nil && !seen[definition.GetFqn()] {
+			seen[definition.GetFqn()] = true
+			definitions = append(definitions, definition)
+		}
+	}
+	return definitions
+}
+
+// definitionOf finds a value's definition, preferring the PDP's copy; nil when policy lacks it.
+func (p *PolicyDecisionPoint) definitionOf(valueFQN string, requested map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue) *policy.Attribute {
+	definition := requested[valueFQN].GetAttribute()
+	if definition == nil {
+		definition = p.allEntitleableAttributesByValueFQN[valueFQN].GetAttribute()
+	}
+	if definition == nil {
+		definition, _ = getDefinition(valueFQN, p.allAttributesByDefinitionFQN)
+	}
+	if canonical, ok := p.allAttributesByDefinitionFQN[definition.GetFqn()]; ok {
+		return canonical
+	}
+	return definition
+}
+
+// entitlementsList converts reached actions to the response shape, dropping deactivated values.
+func (p *PolicyDecisionPoint) entitlementsList(ctx context.Context, entitled map[string][]*policy.Action) map[string]*authz.EntityEntitlements_ActionsList {
+	out := make(map[string]*authz.EntityEntitlements_ActionsList, len(entitled))
+	for fqn, actions := range entitled {
+		if p.isDeactivatedValueFQN(ctx, fqn) {
+			continue
+		}
+		out[fqn] = &authz.EntityEntitlements_ActionsList{Actions: actions}
+	}
+	return out
+}
+
+// getEntitlementsViaRelations lists each entity's entitlements from relationship paths.
+func (p *PolicyDecisionPoint) getEntitlementsViaRelations(
+	ctx context.Context,
+	l *logger.Logger,
+	entityRepresentations []*entityresolutionV2.EntityRepresentation,
+	entitleable map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue,
+	comprehensive bool,
+) ([]*authz.EntityEntitlements, error) {
+	requested := slices.Sorted(maps.Keys(entitleable))
+	definitions := p.definitionsOf(requested, entitleable)
+	targets := entitlementTargets(definitions, requested, comprehensive)
+	skip := func(fqn string) bool { return p.isDeactivatedValueFQN(ctx, fqn) }
+
+	byID := make(map[string]*authz.EntityEntitlements)
+	order := make([]string, 0, len(entityRepresentations))
+	for _, er := range entityRepresentations {
+		subject, err := p.entitySubject(entitleable, er, skip)
+		if err != nil {
+			return nil, fmt.Errorf("error evaluating subject mappings for entitlement: %w", err)
+		}
+		entitled, err := p.reachEntitlements(ctx, l, subject, entitleable, definitions, targets, comprehensive)
+		if err != nil {
+			return nil, err
+		}
+		id := er.GetOriginalId()
+		if _, ok := byID[id]; !ok {
+			order = append(order, id)
+		}
+		byID[id] = &authz.EntityEntitlements{EphemeralId: id, ActionsPerAttributeValueFqn: p.entitlementsList(ctx, entitled)}
+	}
+	result := make([]*authz.EntityEntitlements, 0, len(order))
+	for _, id := range order {
+		result = append(result, byID[id])
+	}
+	return result, nil
+}
+
+// getRegisteredEntitlementsViaRelations lists a registered resource value's entitlements from
+// relationship paths.
+func (p *PolicyDecisionPoint) getRegisteredEntitlementsViaRelations(
+	ctx context.Context,
+	l *logger.Logger,
+	subjectFQN string,
+	value *policy.RegisteredResourceValue,
+	comprehensive bool,
+) ([]*authz.EntityEntitlements, error) {
+	requestedSet := make(map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue)
+	for _, aav := range value.GetActionAttributeValues() {
+		fqn := aav.GetAttributeValue().GetFqn()
+		requestedSet[fqn] = p.allEntitleableAttributesByValueFQN[fqn]
+	}
+	requested := slices.Sorted(maps.Keys(requestedSet))
+	definitions := p.definitionsOf(requested, requestedSet)
+	targets := entitlementTargets(definitions, requested, comprehensive)
+	entitled, err := p.reachEntitlements(ctx, l, p.registeredSubject(ctx, subjectFQN, value), requestedSet, definitions, targets, comprehensive)
+	if err != nil {
+		return nil, err
+	}
+	return []*authz.EntityEntitlements{{
+		EphemeralId:                 subjectFQN,
+		ActionsPerAttributeValueFqn: p.entitlementsList(ctx, entitled),
+	}}, nil
 }
 
 // resourceValueFQNsForEvidence lists the attribute values a resource decision depended on.

@@ -70,6 +70,7 @@ type PolicyDecisionPoint struct {
 	allowDynamicValueMappings          bool
 	namespacedPolicy                   bool
 	relations                          plotrelations.Engine
+	registeredGrants                   map[string][]registeredGrant
 }
 
 var (
@@ -241,6 +242,9 @@ func NewPolicyDecisionPoint(
 		namespacedPolicy:                   namespacedPolicy,
 	}
 	pdp.relations = options.relations
+	if pdp.relations != nil {
+		pdp.registeredGrants = indexRegisteredGrants(allRegisteredResourceValuesByFQN)
+	}
 	return pdp, nil
 }
 
@@ -426,7 +430,14 @@ func (p *PolicyDecisionPoint) GetDecision(
 	var reach *relationReach
 	var evaluator entitlementReach
 	if p.relations != nil {
-		reach, err = p.reachRelations(ctx, l, entityRepresentation, action, decisionableAttributes, supplemental)
+		subject, err := p.entitySubject(decisionableAttributes, entityRepresentation, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		for fqn, actions := range supplemental {
+			subject.direct[fqn] = append(subject.direct[fqn], actions...)
+		}
+		reach, err = p.reachRelations(ctx, l, subject, action, decisionableAttributes)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -549,10 +560,26 @@ func (p *PolicyDecisionPoint) GetDecisionRegisteredResource(
 		Results:      make([]ResourceDecision, len(resources)),
 	}
 
+	var reach *relationReach
+	var evaluator entitlementReach
+	if p.relations != nil {
+		reach, err = p.reachRelations(ctx, l, p.registeredSubject(ctx, entityRegisteredResourceValueFQN, entityRegisteredResourceValue), action, decisionableAttributes)
+		if err != nil {
+			return nil, nil, err
+		}
+		evaluator = reach
+	}
+	requiredNamespace := func(fqn string) string {
+		return decisionableAttributes[fqn].GetAttribute().GetNamespace().GetFqn()
+	}
+
 	for idx, resource := range resources {
-		resourceDecision, err := getResourceDecision(ctx, l, decisionableAttributes, p.allRegisteredResourceValuesByFQN, entitledFQNsToActions, action, resource, p.namespacedPolicy)
+		resourceDecision, err := decideResource(ctx, l, decisionableAttributes, p.allRegisteredResourceValuesByFQN, entitledFQNsToActions, action, resource, p.namespacedPolicy, evaluator)
 		if err != nil || resourceDecision == nil {
 			return nil, nil, fmt.Errorf("error evaluating a decision on resource [%v]: %w", resource, err)
+		}
+		if reach != nil {
+			resourceDecision.RelationEvidence = reach.evidence(requiredNamespace, p.resourceValueFQNsForEvidence(resource))
 		}
 		if !resourceDecision.Entitled {
 			decision.AllPermitted = false
@@ -598,6 +625,10 @@ func (p *PolicyDecisionPoint) GetEntitlements(
 		// Otherwise, use all entitleable attributes
 		l.DebugContext(ctx, "getting entitlements with all subject mappings (unmatched)")
 		entitleableAttributes = p.allEntitleableAttributesByValueFQN
+	}
+
+	if p.relations != nil {
+		return p.getEntitlementsViaRelations(ctx, l, entityRepresentations, entitleableAttributes, withComprehensiveHierarchy)
 	}
 
 	// Resolve them to their entitled FQNs and the actions available on each
@@ -665,6 +696,10 @@ func (p *PolicyDecisionPoint) GetEntitlementsRegisteredResource(
 	registeredResourceValue, ok := p.allRegisteredResourceValuesByFQN[registeredResourceValueFQN]
 	if !ok {
 		return nil, fmt.Errorf("registered resource value FQN not found in memory [%s]: %w", registeredResourceValueFQN, ErrInvalidResource)
+	}
+
+	if p.relations != nil {
+		return p.getRegisteredEntitlementsViaRelations(ctx, l, registeredResourceValueFQN, registeredResourceValue, withComprehensiveHierarchy)
 	}
 
 	actionsPerAttributeValueFqn := make(map[string]*authz.EntityEntitlements_ActionsList)

@@ -19,9 +19,10 @@
   plot-relations sidecar from the Rutter monorepo and speaks protocol v1 to it
   (Rutter ADR-0284).
 - Authorization service: service/authorization/v2. GetDecision,
-  GetDecisionMultiResource and GetDecisionBulk use the Plot relationship
-  engine when relationship_engine is configured. GetEntitlements and
-  GetDecisionRegisteredResource keep their in-process evaluation.
+  GetDecisionMultiResource, GetDecisionBulk and GetEntitlements use the Plot
+  relationship engine when relationship_engine is configured. This covers decisions and
+  entitlement listings, with an entity or a registered resource value as the
+  subject (ADR-0002, ADR-0003).
 
 ## Flows
 

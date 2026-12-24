@@ -20,9 +20,10 @@ const (
 
 // RelationshipEngineConfig selects an external relationship engine for attribute entitlement.
 // With engine "plot", subject mappings, attribute values and hierarchy order are projected into
-// Plot's versioned graph, and the access rules read entitlement from the paths Plot returns. Each
-// resource decision carries the graph revision and digest as evidence. Requests fail closed when the
-// engine is unavailable.
+// Plot's versioned graph, together with registered resource grants. Decisions and entitlement
+// listings read entitlement from the paths Plot returns, whether the subject is an entity or a
+// registered resource value. Each resource decision carries the graph revision and digest as
+// evidence. Requests fail closed when the engine is unavailable.
 type RelationshipEngineConfig struct {
 	Engine  string   `mapstructure:"engine" json:"engine" default:""`
 	Command string   `mapstructure:"command" json:"command"`

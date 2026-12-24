@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -209,6 +210,98 @@ func TestRelationshipEngineFailsClosed(t *testing.T) {
 		[]*authz.Resource{{Resource: &authz.Resource_AttributeValues_{AttributeValues: &authz.Resource_AttributeValues{Fqns: []string{def + "/value/x"}}}}})
 	require.ErrorIs(t, err, ErrRelationshipEngine)
 	require.Nil(t, decision)
+
+	entitlements, err := pdp.GetEntitlements(ctx, []*entityresolutionV2.EntityRepresentation{relationTestEntity(t, map[string]any{"c": "y"})}, nil, true)
+	require.ErrorIs(t, err, ErrRelationshipEngine)
+	require.Nil(t, entitlements)
+
+	registered, err := NewPolicyDecisionPoint(ctx, logger.CreateTestLogger(),
+		[]*policy.Attribute{{
+			Fqn:       def,
+			Rule:      policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF,
+			Namespace: &policy.Namespace{Fqn: "https://example.org"},
+			Values:    []*policy.Value{{Fqn: def + "/value/x", Value: "x"}},
+		}},
+		[]*policy.SubjectMapping{}, []*policy.RegisteredResource{relationTestRegisteredResource("svc", "v", def+"/value/x", "read")},
+		false, false, WithRelationshipEngine(failingRelations{}))
+	require.NoError(t, err)
+	subject := createRegisteredResourceValueFQN("", "svc", "v")
+	_, _, err = registered.GetDecisionRegisteredResource(ctx, subject, relationTestAction("read"),
+		[]*authz.Resource{{Resource: &authz.Resource_AttributeValues_{AttributeValues: &authz.Resource_AttributeValues{Fqns: []string{def + "/value/x"}}}}})
+	require.ErrorIs(t, err, ErrRelationshipEngine)
+	_, err = registered.GetEntitlementsRegisteredResource(ctx, subject, false)
+	require.ErrorIs(t, err, ErrRelationshipEngine)
+}
+
+func TestRelationshipEngineRegisteredResourceSubject(t *testing.T) {
+	for name, engine := range relationEngines() {
+		t.Run(name, func(t *testing.T) { testRegisteredResourceSubject(t, engine(t)) })
+	}
+}
+
+// testRegisteredResourceSubject checks that a registered resource value acting as a subject is
+// entitled through its own grant node, with evidence, and loses access when its grant changes.
+func testRegisteredResourceSubject(t *testing.T, engine plotrelations.Engine) {
+	ctx := t.Context()
+	const (
+		ns  = "https://example.org"
+		def = ns + "/attr/level"
+		top = def + "/value/top"
+		low = def + "/value/low"
+	)
+	definition := &policy.Attribute{
+		Fqn:       def,
+		Rule:      policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_HIERARCHY,
+		Namespace: &policy.Namespace{Fqn: ns, Name: "example.org"},
+		Values:    []*policy.Value{{Fqn: top, Value: "top"}, {Fqn: low, Value: "low"}},
+	}
+	subject := createRegisteredResourceValueFQN("", "svc", "v")
+	pdpWith := func(action string) *PolicyDecisionPoint {
+		pdp, err := NewPolicyDecisionPoint(ctx, logger.CreateTestLogger(), []*policy.Attribute{definition}, []*policy.SubjectMapping{},
+			[]*policy.RegisteredResource{relationTestRegisteredResource("svc", "v", top, action)}, false, false, WithRelationshipEngine(engine))
+		require.NoError(t, err)
+		return pdp
+	}
+	resource := []*authz.Resource{{
+		EphemeralId: "doc",
+		Resource:    &authz.Resource_AttributeValues_{AttributeValues: &authz.Resource_AttributeValues{Fqns: []string{low}}},
+	}}
+
+	decision, _, err := pdpWith("read").GetDecisionRegisteredResource(ctx, subject, relationTestAction("read"), resource)
+	require.NoError(t, err)
+	require.True(t, decision.AllPermitted)
+	evidence := decision.Results[0].RelationEvidence
+	require.NotNil(t, evidence)
+	require.Len(t, evidence.Paths, 1)
+	nodes := make([]string, 0, len(evidence.Paths[0].Steps))
+	for _, step := range evidence.Paths[0].Steps {
+		nodes = append(nodes, step.Node)
+	}
+	require.Equal(t, []string{"entity:registered-resource:" + subject, "registered-resource:" + subject + "@" + top, "value:" + top, "value:" + low}, nodes)
+
+	listed, err := pdpWith("read").GetEntitlementsRegisteredResource(ctx, subject, true)
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	require.Equal(t, []string{low, top}, slices.Sorted(maps.Keys(listed[0].GetActionsPerAttributeValueFqn())))
+
+	revoked, _, err := pdpWith("create").GetDecisionRegisteredResource(ctx, subject, relationTestAction("read"), resource)
+	require.NoError(t, err)
+	require.False(t, revoked.AllPermitted)
+	require.Greater(t, revoked.Results[0].RelationEvidence.Revision, evidence.Revision)
+	require.Empty(t, revoked.Results[0].RelationEvidence.Paths)
+}
+
+func relationTestRegisteredResource(name, value, valueFQN, action string) *policy.RegisteredResource {
+	return &policy.RegisteredResource{
+		Name: name,
+		Values: []*policy.RegisteredResourceValue{{
+			Value: value,
+			ActionAttributeValues: []*policy.RegisteredResourceValue_ActionAttributeValue{{
+				Action:         relationTestAction(action),
+				AttributeValue: &policy.Value{Fqn: valueFQN},
+			}},
+		}},
+	}
 }
 
 type failingRelations struct{}
