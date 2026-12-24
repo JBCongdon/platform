@@ -19,8 +19,10 @@ import (
 func ExampleWriter() {
 	ctx := context.Background()
 
-	// Create a new TDF writer with default settings
-	writer, err := tdf.NewWriter(ctx)
+	// Create a new TDF writer. The parts below differ in size, which the
+	// default Keep container does not allow -- every Keep segment but the
+	// last holds the same number of bytes -- so this one writes ZIP.
+	writer, err := tdf.NewWriter(ctx, tdf.WithZipContainer())
 	if err != nil {
 		log.Println(err)
 		return
@@ -190,7 +192,8 @@ func ExampleWriter_withAssertions() {
 func ExampleWriter_outOfOrder() {
 	ctx := context.Background()
 
-	writer, err := tdf.NewWriter(ctx)
+	// The segments differ in size, so this writes ZIP; see ExampleWriter.
+	writer, err := tdf.NewWriter(ctx, tdf.WithZipContainer())
 	if err != nil {
 		log.Println(err)
 		return
@@ -252,9 +255,11 @@ func ExampleWriter_largeFile() {
 		return
 	}
 
-	// Simulate processing a large file in 1MB segments
-	totalSegments := 2         // Keep it small for an example
-	segmentSize := 1024 * 1024 // 1MB segments
+	// Process a large file in full segments, as the default Keep container
+	// requires: every segment but the last holds DefaultKeepSegmentSize
+	// bytes, 1 MiB less the AES-GCM nonce and tag.
+	totalSegments := 2 // Keep it small for an example
+	segmentSize := tdf.DefaultKeepSegmentSize
 
 	for i := 0; i < totalSegments; i++ {
 		// In practice, this data would come from file reading, network, etc.
@@ -283,8 +288,8 @@ func ExampleWriter_largeFile() {
 
 	fmt.Printf("Finalized large file with %d segment(s).\n", len(finalizeResult.Manifest.Segments))
 	// Output:
-	// Processed segment 0: 1048576 bytes
-	// Processed segment 1: 1048576 bytes
+	// Processed segment 0: 1048548 bytes
+	// Processed segment 1: 1048548 bytes
 	// All 2 segments processed.
 	// Finalized large file with 2 segment(s).
 }

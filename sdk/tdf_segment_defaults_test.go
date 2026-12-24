@@ -127,6 +127,7 @@ func (s *TDFSuite) Test_SegmentSizesOmittedFallBackToDefaults() {
 	_, err := s.sdk.CreateTDF(original, bytes.NewReader(plaintext),
 		WithKasInformation(kasInfoList...),
 		WithSegmentSize(webSDKSegmentSize),
+		zipOnly, // rewriteManifest edits the ZIP container
 	)
 	s.Require().NoError(err)
 
@@ -186,6 +187,7 @@ func (s *TDFSuite) Test_TamperedManifestDefaultsRejected() {
 	_, err := s.sdk.CreateTDF(original, bytes.NewReader(plaintext),
 		WithKasInformation(kasInfoList...),
 		WithSegmentSize(webSDKSegmentSize),
+		zipOnly, // rewriteManifest edits the ZIP container
 	)
 	s.Require().NoError(err)
 

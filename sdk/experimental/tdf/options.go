@@ -139,6 +139,14 @@ type WriterConfig struct {
 	// targetMode is the TDF spec version to write for, as semver.
 	// Empty selects the current format. See WithTargetMode.
 	targetMode string
+
+	// zipContainer selects the ZIP container instead of Keep. See
+	// WithZipContainer.
+	zipContainer bool
+
+	// keepSegmentSize is the plaintext Keep segment size; zero selects
+	// the default. See WithKeepSegmentSize.
+	keepSegmentSize int64
 }
 
 // ReaderConfig contains configuration options for TDF Reader creation.
@@ -412,6 +420,30 @@ func WithTargetMode(mode string) Option[*WriterConfig] {
 		c.targetMode = mode
 	}
 }
+
+// WithZipContainer writes the classic ZIP container instead of Keep, the
+// default. ZIP accepts segments of differing sizes and sparse index sets;
+// Keep requires every segment but the last to hold the same number of bytes
+// and the indices to run from 0 without gaps.
+func WithZipContainer() Option[*WriterConfig] {
+	return func(c *WriterConfig) {
+		c.zipContainer = true
+	}
+}
+
+// WithKeepSegmentSize sets the plaintext size of every Keep segment but the
+// last. size plus the 28-byte AES-GCM nonce and tag must be a power of two of
+// at most 1 MiB, such as 256 KiB - 28; the default is [DefaultKeepSegmentSize].
+// An invalid size is reported by NewWriter. Ignored with WithZipContainer.
+func WithKeepSegmentSize(size int64) Option[*WriterConfig] {
+	return func(c *WriterConfig) {
+		c.keepSegmentSize = size
+	}
+}
+
+// DefaultKeepSegmentSize is the plaintext size of a Keep segment when
+// WithKeepSegmentSize is not given: 1 MiB less the AES-GCM nonce and tag.
+const DefaultKeepSegmentSize = 1024*1024 - 28
 
 // WithAssertions includes cryptographic assertions in the TDF.
 //

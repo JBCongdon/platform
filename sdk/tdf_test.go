@@ -45,6 +45,7 @@ import (
 	"github.com/opentdf/platform/protocol/go/policy/kasregistry/kasregistryconnect"
 	wellknownpb "github.com/opentdf/platform/protocol/go/wellknownconfiguration"
 	wellknownconnect "github.com/opentdf/platform/protocol/go/wellknownconfiguration/wellknownconfigurationconnect"
+	"github.com/opentdf/platform/sdk/internal/keepstream"
 	"github.com/opentdf/platform/sdk/internal/zipstream"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/resolver"
@@ -431,7 +432,24 @@ type TDFSuite struct {
 	kases            []FakeKas
 	kasTestURLLookup map[string]string
 	fakeWellKnown    map[string]interface{}
+	// container is the SDK's default container. TestTDF runs the suite on
+	// Keep, the default; TestTDFZIP runs it again on ZIP, which CreateTDF
+	// still writes on request and LoadTDF still reads.
+	container TDFContainer
 }
+
+// Keep's framing costs a fixed amount more than ZIP's, plus one block prefix
+// per segment, for a payload of known length (Zip64Auto). The size tables in
+// this suite were measured on ZIP; tdfSize converts them.
+const (
+	keepOverZIPBytes      = 83
+	keepPerSegmentOverZIP = 28
+)
+
+// zipOnly writes ZIP for a test that pins ZIP layout (ZIP64 records) or uses
+// segment sizes below Keep's smallest (32 KiB - 28). Keep geometry is covered
+// in tdf_keep_test.go.
+var zipOnly = WithContainer(TDFContainerZIP)
 
 type Policy struct {
 	UUID string        `json:"uuid"`
@@ -464,7 +482,11 @@ func (s *TDFSuite) SetupTest() {
 }
 
 func TestTDF(t *testing.T) {
-	suite.Run(t, new(TDFSuite))
+	suite.Run(t, &TDFSuite{container: TDFContainerKeep})
+}
+
+func TestTDFZIP(t *testing.T) {
+	suite.Run(t, &TDFSuite{container: TDFContainerZIP})
 }
 
 func (s *TDFSuite) Test_SimpleTDF() {
@@ -628,7 +650,7 @@ func (s *TDFSuite) Test_SimpleTDF() {
 				if config.expectedSize != 0 {
 					expected = config.expectedSize
 				}
-				s.InDelta(float64(expected), float64(tdfObj.size), 64.0)
+				s.InDelta(s.tdfObjSize(float64(expected), tdfObj), float64(tdfObj.size), 64.0)
 
 				// test meta data and build meta data
 				readSeeker, err := os.Open(tdfFilename)
@@ -1142,7 +1164,7 @@ func (s *TDFSuite) Test_TDFWithAssertion() {
 			tdfObj, err := s.sdk.CreateTDF(fileWriter, bufReader, createOptions...)
 
 			s.Require().NoError(err)
-			s.InDelta(float64(expectedTdfSize), float64(tdfObj.size), 32.0)
+			s.InDelta(s.tdfObjSize(float64(expectedTdfSize), tdfObj), float64(tdfObj.size), 32.0)
 		}
 
 		// test reader
@@ -1455,7 +1477,7 @@ func (s *TDFSuite) Test_TDFWithAssertionNegativeTests() {
 				WithAssertions(test.assertions...))
 
 			s.Require().NoError(err)
-			s.InDelta(float64(expectedTdfSize), float64(tdfObj.size), 32.0)
+			s.InDelta(s.tdfObjSize(float64(expectedTdfSize), tdfObj), float64(tdfObj.size), 32.0)
 		}
 
 		// test reader
@@ -1656,7 +1678,8 @@ func payloadUsesZip64(tdf []byte) bool {
 }
 
 func (s *TDFSuite) Test_CreateTDF_StreamingInput() {
-	segmentSize := int64(minSegmentSize)
+	// The smallest segment size both containers can hold.
+	segmentSize := keepSegmentSize(minSegmentSize)
 
 	for _, test := range []struct {
 		name             string
@@ -1693,7 +1716,11 @@ func (s *TDFSuite) Test_CreateTDF_StreamingInput() {
 			var tdf bytes.Buffer
 			_, err := s.sdk.CreateTDF(&tdf, reader, opts...)
 			s.Require().NoError(err)
-			s.Equal(test.expectZip64, payloadUsesZip64(tdf.Bytes()))
+			if s.container == TDFContainerZIP {
+				s.Equal(test.expectZip64, payloadUsesZip64(tdf.Bytes()))
+			} else {
+				s.True(keepstream.IsKeep(tdf.Bytes()))
+			}
 
 			r, err := s.sdk.LoadTDF(bytes.NewReader(tdf.Bytes()),
 				WithKasAllowlist([]string{s.kasTestURLLookup["https://a.kas/"]}))
@@ -1709,6 +1736,8 @@ func (s *TDFSuite) Test_CreateTDF_StreamingInput() {
 }
 
 func (s *TDFSuite) Test_CreateTDF_InputSizeBounds() {
+	// The smallest segment size both containers can hold.
+	capSegmentSize := keepSegmentSize(minSegmentSize)
 	opts := []TDFOption{WithKasInformation(KASInfo{URL: s.kasTestURLLookup["https://a.kas/"]})}
 	readOpts := []TDFReaderOption{WithKasAllowlist([]string{s.kasTestURLLookup["https://a.kas/"]})}
 
@@ -1741,25 +1770,25 @@ func (s *TDFSuite) Test_CreateTDF_InputSizeBounds() {
 	})
 
 	s.Run("AES-GCM exhaustion stops a stream of unknown length", func() {
-		payload := bytes.Repeat([]byte("e"), 3*minSegmentSize)
+		payload := bytes.Repeat([]byte("e"), 3*int(capSegmentSize))
 		reader := nonSeekableReader{bytes.NewReader(payload)}
 		_, err := s.sdk.CreateTDF(&bytes.Buffer{}, reader,
-			append(opts, WithSegmentSize(minSegmentSize), withMaxSegmentEncryptions(2))...)
+			append(opts, WithSegmentSize(capSegmentSize), withMaxSegmentEncryptions(2))...)
 		s.Require().ErrorIs(err, ErrAESGCMExhausted)
 	})
 
 	s.Run("AES-GCM exhaustion stops a payload of known length", func() {
-		payload := bytes.Repeat([]byte("f"), 3*minSegmentSize)
+		payload := bytes.Repeat([]byte("f"), 3*int(capSegmentSize))
 		_, err := s.sdk.CreateTDF(&bytes.Buffer{}, bytes.NewReader(payload),
-			append(opts, WithSegmentSize(minSegmentSize), withMaxSegmentEncryptions(2))...)
+			append(opts, WithSegmentSize(capSegmentSize), withMaxSegmentEncryptions(2))...)
 		s.Require().ErrorIs(err, ErrAESGCMExhausted)
 	})
 
 	s.Run("a payload at the AES-GCM cap is written", func() {
-		payload := bytes.Repeat([]byte("g"), 2*minSegmentSize)
+		payload := bytes.Repeat([]byte("g"), 2*int(capSegmentSize))
 		var tdf bytes.Buffer
 		_, err := s.sdk.CreateTDF(&tdf, nonSeekableReader{bytes.NewReader(payload)},
-			append(opts, WithSegmentSize(minSegmentSize), withMaxSegmentEncryptions(2))...)
+			append(opts, WithSegmentSize(capSegmentSize), withMaxSegmentEncryptions(2))...)
 		s.Require().NoError(err)
 
 		r, err := s.sdk.LoadTDF(bytes.NewReader(tdf.Bytes()), readOpts...)
@@ -2052,8 +2081,8 @@ func (s *TDFSuite) Test_ValidateSchema() {
 				WithAutoconfigure(false),
 			}
 
-			// test encrypt
-			_, err = s.sdk.CreateTDF(ciphertextWriter, plainReader, encryptOpts...)
+			// test encrypt; updateManifest edits the ZIP container
+			_, err = s.sdk.CreateTDF(ciphertextWriter, plainReader, append(encryptOpts, zipOnly)...)
 			s.Require().NoError(err)
 
 			alteredFileName := "altered-" + tdfFileName
@@ -2992,7 +3021,7 @@ func (s *TDFSuite) testEncrypt(sdk *SDK, encryptOpts []TDFOption, plainTextFilen
 	s.Equal(hmacIntegrityAlgorithm, tdfObj.manifest.Algorithm)
 	s.Equal(gmacIntegrityAlgorithm, tdfObj.manifest.SegmentHashAlgorithm)
 
-	s.InDelta(float64(test.tdfFileSize), float64(tdfObj.size), .04*float64(test.tdfFileSize))
+	s.InDelta(s.tdfObjSize(test.tdfFileSize, tdfObj), float64(tdfObj.size), .04*float64(test.tdfFileSize))
 	return tdfObj
 }
 
@@ -3164,9 +3193,7 @@ func (s *TDFSuite) startBackend() {
 		withCustomAccessTokenSource(&ats),
 		WithTokenEndpoint("http://localhost:65432/auth/token"),
 		WithInsecurePlaintextConn(),
-		// This suite pins ZIP byte layout and sizes; tdf_keep_test.go
-		// covers the Keep container end to end.
-		WithDefaultTDFContainer(TDFContainerZIP),
+		WithDefaultTDFContainer(s.container),
 	)
 	s.Require().NoError(err)
 	s.sdk = sdk
@@ -3498,6 +3525,20 @@ func (s *TDFSuite) checkIdentical(file, checksum string) bool {
 
 	c := h.Sum(nil)
 	return checksum == hex.EncodeToString(c)
+}
+
+// tdfSize is the expected size, in the suite's container, of a TDF that
+// measured zipSize bytes as ZIP and holds segments segments.
+func (s *TDFSuite) tdfSize(zipSize float64, segments int) float64 {
+	if s.container != TDFContainerKeep {
+		return zipSize
+	}
+	return zipSize + keepOverZIPBytes + float64(keepPerSegmentOverZIP*segments)
+}
+
+// tdfObjSize is tdfSize for the segment count of tdfObj.
+func (s *TDFSuite) tdfObjSize(zipSize float64, tdfObj *TDFObject) float64 {
+	return s.tdfSize(zipSize, len(tdfObj.manifest.Segments))
 }
 
 func createTestBaseKeyMap(s *suite.Suite, algorithm policy.Algorithm, kid string, pem string, kasURI string) map[string]any {

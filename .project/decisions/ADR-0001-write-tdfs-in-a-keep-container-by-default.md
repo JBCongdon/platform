@@ -63,8 +63,9 @@ Option B, with Keep as the CreateTDF default.
 - **Selecting a container:**
   - ZIP remains available per call (`WithContainer(TDFContainerZIP)`) or per
     SDK (`WithDefaultTDFContainer`).
-  - The public chunked writer stays ZIP unless `WithChunkedKeepContainer` is
-    given.
+  - The public chunked writer originally stayed ZIP unless
+    `WithChunkedKeepContainer` was given; ADR-0004 later made it Keep by
+    default.
 - **Reading:** detects the container from its magic.
 
 ## Consequences

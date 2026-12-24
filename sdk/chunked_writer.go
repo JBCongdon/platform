@@ -15,6 +15,7 @@ import (
 
 	"github.com/opentdf/platform/lib/ocrypto"
 	"github.com/opentdf/platform/protocol/go/policy"
+	"github.com/opentdf/platform/sdk/internal/keepstream"
 	"github.com/opentdf/platform/sdk/internal/zipstream"
 )
 
@@ -83,7 +84,7 @@ func defaultSegmentCipherFactory(dek []byte) (segmentCipher, error) {
 // end-to-end.
 type archiveWriterFactory func(c clock) zipstream.SegmentWriter
 
-// defaultArchiveWriterFactory returns a ZIP64-enabled segment writer with its
+// zipArchiveWriterFactory returns a ZIP64-enabled segment writer with its
 // clock plumbed to the caller-supplied clock.
 //
 // The 1 is expectedSegments, which reads like a capacity hint but is not:
@@ -92,7 +93,7 @@ type archiveWriterFactory func(c clock) zipstream.SegmentWriter
 // consulted solely when no explicit segment order has been set, and
 // zipstream's Finalize always derives an order from the segments actually
 // present before it checks completeness.
-func defaultArchiveWriterFactory(c clock) zipstream.SegmentWriter {
+func zipArchiveWriterFactory(c clock) zipstream.SegmentWriter {
 	return zipstream.NewSegmentTDFWriter(1,
 		zipstream.WithZip64(),
 		zipstream.WithClock(c.Now),
@@ -161,6 +162,12 @@ var (
 	// ErrChunkedInvalidSegmentIndex is returned when WriteSegment
 	// receives a negative index.
 	ErrChunkedInvalidSegmentIndex = errors.New("chunked: invalid segment index")
+
+	// ErrChunkedSegmentTooLarge is returned when WriteSegment receives
+	// more plaintext than the writer's segment size. The Keep container
+	// fixes every segment's size; use WithChunkedKeepContainer to choose a
+	// different one, or WithChunkedZipContainer for variable sizes.
+	ErrChunkedSegmentTooLarge = errors.New("chunked: segment larger than the segment size")
 
 	// ErrChunkedMissingSegmentZero is returned when Finalize is called
 	// on a writer that never wrote segment 0. Only segment 0 emits the
@@ -348,8 +355,9 @@ type ChunkedFinalizeResult struct {
 // chunkedWriterConfig captures the settings supplied at
 // NewChunkedWriter time. Fields are unexported; use options.
 type chunkedWriterConfig struct {
-	// archiveFactory builds the ZIP archive writer that lays out the
-	// TDF. Defaults to defaultArchiveWriterFactory.
+	// archiveFactory builds the archive writer that lays out the TDF.
+	// When no option sets it, NewChunkedWriter uses Keep with
+	// defaultChunkedKeepSegmentSize.
 	archiveFactory archiveWriterFactory
 
 	// cipherFactory builds the segment cipher from the DEK. Defaults
@@ -477,6 +485,10 @@ type segmentSlot struct {
 	// written is true once the archive has accepted the segment's
 	// bytes and seg has been filled in.
 	written bool
+
+	// short is true when the segment holds less than the writer's
+	// fixed segment size, which Keep allows only for the last one.
+	short bool
 }
 
 // chunkedWriter is the concrete ChunkedWriter.
@@ -543,6 +555,15 @@ type chunkedWriter struct {
 	// segments records per-index slots, reserved and then written.
 	segments map[int]*segmentSlot
 
+	// fixedGeometry is set for Keep, whose segments must all be
+	// segmentSize long except the last. highIndex and shortIndex (the
+	// highest reserved index, and the lowest reserved index holding a
+	// short segment, each -1 when there is none) let WriteSegment reject
+	// a violation before encrypting rather than at Finalize. Guarded by mu.
+	fixedGeometry bool
+	highIndex     int
+	shortIndex    int
+
 	// payloadProtocol names the archive container in the manifest.
 	payloadProtocol string
 
@@ -579,16 +600,20 @@ type chunkedWriter struct {
 // Experimental: not part of the stable SDK API; may change or be removed.
 func NewChunkedWriter(_ context.Context, opts ...ChunkedWriterOption) (ChunkedWriter, error) {
 	cfg := chunkedWriterConfig{
-		archiveFactory: defaultArchiveWriterFactory,
-		cipherFactory:  defaultSegmentCipherFactory,
-		clock:          systemClock{},
-		rand:           rand.Reader,
-		splitter:       DefaultKeySplitter(),
+		cipherFactory: defaultSegmentCipherFactory,
+		clock:         systemClock{},
+		rand:          rand.Reader,
+		splitter:      DefaultKeySplitter(),
 	}
 	for _, opt := range opts {
 		if err := opt(&cfg); err != nil {
 			return nil, err
 		}
+	}
+	if cfg.archiveFactory == nil {
+		cfg.archiveFactory = keepArchiveFactory(defaultChunkedKeepSegmentSize, 0)
+		cfg.payloadProtocol = tdfAsKeep
+		cfg.segmentSize = defaultChunkedKeepSegmentSize
 	}
 	return newChunkedWriter(cfg)
 }
@@ -634,6 +659,9 @@ func newChunkedWriter(cfg chunkedWriterConfig) (*chunkedWriter, error) {
 		payloadProtocol:   payloadProtocol,
 		segments:          make(map[int]*segmentSlot),
 		segmentSize:       cfg.segmentSize,
+		fixedGeometry:     payloadProtocol == tdfAsKeep,
+		highIndex:         -1,
+		shortIndex:        -1,
 		useHex:            cfg.useHex,
 	}, nil
 }
@@ -762,7 +790,7 @@ func (w *chunkedWriter) GetManifest(ctx context.Context, opts ...ChunkedFinalize
 	return manifest, nil
 }
 
-// WriteSegment encrypts data as segment index and returns the ZIP
+// WriteSegment encrypts data as segment index and returns the archive
 // bytes for that segment.
 func (w *chunkedWriter) WriteSegment(ctx context.Context, index int, data []byte) (*ChunkedSegmentResult, error) {
 	w.mu.Lock()
@@ -779,6 +807,16 @@ func (w *chunkedWriter) WriteSegment(ctx context.Context, index int, data []byte
 		w.mu.Unlock()
 		return nil, ErrChunkedInvalidSegmentIndex
 	}
+	if w.segmentSize > 0 && int64(len(data)) > w.segmentSize {
+		w.mu.Unlock()
+		return nil, fmt.Errorf("%w: segment %d is %d bytes, segment size is %d",
+			ErrChunkedSegmentTooLarge, index, len(data), w.segmentSize)
+	}
+	short := w.fixedGeometry && int64(len(data)) < w.segmentSize
+	if err := w.checkGeometryLocked(index, short); err != nil {
+		w.mu.Unlock()
+		return nil, err
+	}
 	if _, ok := w.segments[index]; ok {
 		w.mu.Unlock()
 		return nil, ErrChunkedSegmentAlreadyWritten
@@ -794,8 +832,12 @@ func (w *chunkedWriter) WriteSegment(ctx context.Context, index int, data []byte
 	// Reserve the index so a concurrent write to the same one is
 	// rejected, but leave the slot unwritten: the segment does not
 	// count as written until its bytes are in the archive.
-	slot := &segmentSlot{}
+	slot := &segmentSlot{short: short}
 	w.segments[index] = slot
+	w.highIndex = max(w.highIndex, index)
+	if short && (w.shortIndex < 0 || index < w.shortIndex) {
+		w.shortIndex = index
+	}
 	w.mu.Unlock()
 
 	// release drops the reservation so the caller can retry this index
@@ -809,6 +851,7 @@ func (w *chunkedWriter) WriteSegment(ctx context.Context, index int, data []byte
 		w.mu.Lock()
 		if cur, ok := w.segments[index]; ok && cur == slot && !cur.written {
 			delete(w.segments, index)
+			w.recomputeGeometryLocked()
 		}
 		if cleanupErr != nil && w.unusable == nil {
 			w.unusable = fmt.Errorf("%w: segment %d: %w", ErrChunkedCleanupFailed, index, cleanupErr)
@@ -1255,4 +1298,36 @@ func cloneChunkedManifest(in *Manifest) *Manifest {
 		out.Assertions = slices.Clone(in.Assertions)
 	}
 	return &out
+}
+
+// checkGeometryLocked rejects a Keep segment that cannot fit the fixed
+// geometry given the segments already reserved: a short segment below a
+// higher index, or any segment above a short one. Gaps are judged at
+// Finalize, since a later write may fill them. w.mu must be held.
+func (w *chunkedWriter) checkGeometryLocked(index int, short bool) error {
+	if !w.fixedGeometry {
+		return nil
+	}
+	if short && index < w.highIndex {
+		return fmt.Errorf("%w: segment %d is shorter than %d bytes but segment %d follows it",
+			keepstream.ErrSegmentGeometry, index, w.segmentSize, w.highIndex)
+	}
+	if w.shortIndex >= 0 && index > w.shortIndex {
+		return fmt.Errorf("%w: segment %d follows segment %d, which is shorter than %d bytes",
+			keepstream.ErrSegmentGeometry, index, w.shortIndex, w.segmentSize)
+	}
+	return nil
+}
+
+// recomputeGeometryLocked rebuilds highIndex and shortIndex after a
+// reservation is released. It runs only on that failure path. w.mu must be
+// held.
+func (w *chunkedWriter) recomputeGeometryLocked() {
+	w.highIndex, w.shortIndex = -1, -1
+	for i, slot := range w.segments {
+		w.highIndex = max(w.highIndex, i)
+		if slot.short && (w.shortIndex < 0 || i < w.shortIndex) {
+			w.shortIndex = i
+		}
+	}
 }

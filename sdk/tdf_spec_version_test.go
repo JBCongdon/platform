@@ -101,8 +101,9 @@ func (s *TDFSuite) Test_OffSpecSpecVersionIsReadFromContainer() {
 	kasInfoList[0].Default = true
 
 	original := &bytes.Buffer{}
+	// The rewrite below edits the ZIP container.
 	_, err := s.sdk.CreateTDF(original, bytes.NewReader(plaintext),
-		WithKasInformation(kasInfoList...))
+		WithKasInformation(kasInfoList...), zipOnly)
 	s.Require().NoError(err)
 
 	for name, placement := range map[string]specVersionPlacement{

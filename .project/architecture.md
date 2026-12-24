@@ -5,9 +5,10 @@
 ## Components
 
 - SDK container seam: sdk/tdf_container.go chooses how TDF bytes are wrapped.
-  Keep (sdk/internal/keepstream) is the default for CreateTDF; ZIP
-  (sdk/internal/zipstream) remains available, and readers detect either
-  format (ADR-0001).
+  Keep (sdk/internal/keepstream) is the default for CreateTDF (ADR-0001) and
+  for the chunked and experimental streaming writers (ADR-0004); ZIP
+  (sdk/internal/zipstream) remains available as an opt-out, and readers
+  detect either format.
 - Policy decision point (PDP): service/internal/access/v2. The
   PolicyDecisionPoint evaluates subject mappings and applies the anyOf, allOf
   and hierarchy rules. JustInTimePDP builds a PDP for each request, either from

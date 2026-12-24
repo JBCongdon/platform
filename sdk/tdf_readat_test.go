@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/opentdf/platform/lib/ocrypto"
+	"github.com/opentdf/platform/sdk/internal/keepstream"
 	"github.com/opentdf/platform/sdk/internal/zipstream"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -323,8 +324,8 @@ func TestReaderNonUniformSeekReadWriteTo(t *testing.T) {
 // first one right still fails, and leaves a final segment whose Size differs
 // from DefaultSegmentSize.
 const (
-	readAtSegSize     = minSegmentSize
-	readAtTailSize    = 137 // neither a divisor nor a multiple of readAtSegSize
+	readAtSegSize     = 32*1024 - gcmOverhead // the smallest size both containers hold
+	readAtTailSize    = 137                   // neither a divisor nor a multiple of readAtSegSize
 	readAtSegCount    = 4
 	readAtPayloadSize = 3*readAtSegSize + readAtTailSize
 	readAtPayloadSeed = 20260902
@@ -384,7 +385,7 @@ func (s *TDFSuite) Test_TDFReaderReadAtBoundaries() {
 	size := int64(len(plain))
 
 	// Cumulative plaintext boundaries, read back from the manifest so the probe
-	// follows whatever shape CreateTDF produced: 0, 16384, 32768, 49152, 49289.
+	// follows whatever shape CreateTDF produced: 0, 32740, 65480, 98220, 98357.
 	edges := []int64{0}
 	for _, seg := range reader.manifest.Segments {
 		edges = append(edges, edges[len(edges)-1]+seg.Size)
@@ -480,6 +481,12 @@ func (s *TDFSuite) Test_TDFReaderWriteToSkipsSegmentBeforeBoundary() {
 	var want int64
 	for _, seg := range reader.manifest.Segments[1:] {
 		want += seg.EncryptedSize
+	}
+	if s.container == TDFContainerKeep {
+		// Keep indexes frames in order from the entry's start, so it reads
+		// every frame's prefix -- segment 0's included -- but no ciphertext
+		// of the segment ending at the boundary.
+		want += int64(keepstream.SegmentPrefixLen * len(reader.manifest.Segments))
 	}
 	s.Equal(want, src.n, "WriteTo read payload bytes outside the requested range")
 }

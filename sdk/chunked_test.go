@@ -554,7 +554,11 @@ func newChunkedFakeKAS(t *testing.T) *chunkedFakeKAS {
 
 // newChunkedWriterForTest starts a fake RSA-2048 KAS, registers its
 // shutdown via t.Cleanup, and constructs a ChunkedWriter against it
-// with opts layered on top of the default KAS option. Every case that
+// with opts layered on top of the default KAS option and the ZIP
+// container. The ZIP container is pinned because this file tests what
+// only ZIP allows -- segments of any size and sparse index sets; a
+// WithChunkedKeepContainer option in opts overrides it, and
+// tdf_keep_test.go covers the Keep default. Every case that
 // expects NewChunkedWriter to succeed shares this setup; callers that
 // need construction itself to fail build the fake KAS and call
 // NewChunkedWriter directly instead.
@@ -563,7 +567,7 @@ func newChunkedWriterForTest(ctx context.Context, t *testing.T, opts ...ChunkedW
 	kasBundle := newChunkedFakeKAS(t)
 	t.Cleanup(kasBundle.server.Close)
 
-	all := append([]ChunkedWriterOption{WithChunkedDefaultKAS(kasBundle.simpleKey())}, opts...)
+	all := append([]ChunkedWriterOption{WithChunkedDefaultKAS(kasBundle.simpleKey()), WithChunkedZipContainer()}, opts...)
 	w, err := NewChunkedWriter(ctx, all...)
 	require.NoError(t, err)
 	return w, kasBundle
@@ -1019,7 +1023,7 @@ func (f *flakyArchiveWriter) WriteSegment(ctx context.Context, index int, size u
 func flakyArchiveWriterFactory(failIndex, failures int) ChunkedWriterOption {
 	return withChunkedArchiveWriterFactory(func(clock clock) zipstream.SegmentWriter {
 		return &flakyArchiveWriter{
-			SegmentWriter: defaultArchiveWriterFactory(clock),
+			SegmentWriter: zipArchiveWriterFactory(clock),
 			failIndex:     failIndex,
 			failures:      failures,
 		}
@@ -1179,7 +1183,7 @@ func TestChunkedWriteSegmentCleansUpArchiveOnFailure(t *testing.T) {
 	s := newChunkedTestSDK(t)
 	archive := &postWriteFailArchiveWriter{failIndex: 1, failures: 1}
 	writer, kasBundle := newChunkedWriterForTest(ctx, t, withChunkedArchiveWriterFactory(func(c clock) zipstream.SegmentWriter {
-		archive.SegmentWriter = defaultArchiveWriterFactory(c)
+		archive.SegmentWriter = zipArchiveWriterFactory(c)
 		return archive
 	}))
 
@@ -1236,7 +1240,7 @@ func TestChunkedCleanupRunsBeforeReleasingIndex(t *testing.T) {
 	ctx := t.Context()
 	archive := &postWriteFailArchiveWriter{failIndex: 1, failures: 1}
 	writer, _ := newChunkedWriterForTest(ctx, t, withChunkedArchiveWriterFactory(func(c clock) zipstream.SegmentWriter {
-		archive.SegmentWriter = defaultArchiveWriterFactory(c)
+		archive.SegmentWriter = zipArchiveWriterFactory(c)
 		return archive
 	}))
 	inner, ok := writer.(*chunkedWriter)
@@ -1416,7 +1420,7 @@ func TestChunkedTrailerFailureFencesWriter(t *testing.T) {
 			ctx := t.Context()
 			writer, _ := newChunkedWriterForTest(ctx, t, withChunkedArchiveWriterFactory(func(c clock) zipstream.SegmentWriter {
 				return &trailerFailArchiveWriter{
-					SegmentWriter: defaultArchiveWriterFactory(c),
+					SegmentWriter: zipArchiveWriterFactory(c),
 					failFinalize:  tc.finalize,
 					failClose:     tc.close,
 				}
@@ -1484,7 +1488,7 @@ func TestChunkedNonMutatingTrailerFailureKeepsWriterUsable(t *testing.T) {
 	s := newChunkedTestSDK(t)
 	writer, kasBundle := newChunkedWriterForTest(ctx, t, withChunkedArchiveWriterFactory(func(c clock) zipstream.SegmentWriter {
 		return &nonMutatingFinalizeArchiveWriter{
-			SegmentWriter: defaultArchiveWriterFactory(c),
+			SegmentWriter: zipArchiveWriterFactory(c),
 			failures:      1,
 		}
 	}))
@@ -1719,6 +1723,7 @@ func TestChunkedMultiSplitRoundTrip(t *testing.T) {
 	t.Cleanup(kasB.server.Close)
 
 	writer, err := NewChunkedWriter(ctx,
+		WithChunkedZipContainer(),
 		WithChunkedKeySplitter(&xorSplitter{kases: []*policy.SimpleKasKey{kasA.simpleKey(), kasB.simpleKey()}}),
 	)
 	require.NoError(t, err)
@@ -2142,6 +2147,7 @@ func TestChunkedFinalizeRejectsNonReconstructingSplitter(t *testing.T) {
 
 			w, err := NewChunkedWriter(ctx,
 				WithChunkedDefaultKAS(kasBundle.simpleKey()),
+				WithChunkedZipContainer(),
 				WithChunkedKeySplitter(brokenSplitter{kas: kasBundle.simpleKey(), short: tc.short}),
 			)
 			require.NoError(t, err)
@@ -2203,6 +2209,7 @@ func TestChunkedSplitterCannotDamageTheDEK(t *testing.T) {
 
 	writer, err := NewChunkedWriter(ctx,
 		WithChunkedDefaultKAS(kasBundle.simpleKey()),
+		WithChunkedZipContainer(),
 		WithChunkedKeySplitter(dekZeroingSplitter{kas: kasBundle.simpleKey()}),
 	)
 	require.NoError(t, err)
@@ -2488,7 +2495,7 @@ func TestChunkedCleanupFailureFencesWriter(t *testing.T) {
 	writer, _ := newChunkedWriterForTest(ctx, t,
 		withChunkedArchiveWriterFactory(func(clock clock) zipstream.SegmentWriter {
 			return &cleanupFailArchiveWriter{
-				SegmentWriter: defaultArchiveWriterFactory(clock),
+				SegmentWriter: zipArchiveWriterFactory(clock),
 				failIndex:     1,
 			}
 		}))
@@ -2580,6 +2587,7 @@ func TestChunkedGetManifestDoesNotBlockWriteSegment(t *testing.T) {
 	}
 	w, err := NewChunkedWriter(ctx,
 		WithChunkedDefaultKAS(kasBundle.simpleKey()),
+		WithChunkedZipContainer(),
 		WithChunkedKeySplitter(splitter),
 	)
 	require.NoError(t, err)

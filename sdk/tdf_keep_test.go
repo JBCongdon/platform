@@ -216,6 +216,67 @@ func TestChunkedKeepRoundTrip(t *testing.T) {
 	verifyWithRustKeep(t, tdf, fin.Manifest)
 }
 
+// TestChunkedDefaultsToKeep checks that a writer given no container option
+// writes Keep with CreateTDF's default segment size fitted to Keep, and that
+// WithChunkedZipContainer still writes ZIP.
+func TestChunkedDefaultsToKeep(t *testing.T) {
+	s := newChunkedTestSDK(t)
+	kasBundle := newChunkedFakeKAS(t)
+	t.Cleanup(kasBundle.server.Close)
+
+	for _, tc := range []struct {
+		name     string
+		opts     []ChunkedWriterOption
+		protocol string
+	}{
+		{name: "default", protocol: tdfAsKeep},
+		{name: "zip", opts: []ChunkedWriterOption{WithChunkedZipContainer()}, protocol: tdfAsZip},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			writer, err := NewChunkedWriter(ctx, append([]ChunkedWriterOption{WithChunkedDefaultKAS(kasBundle.simpleKey())}, tc.opts...)...)
+			require.NoError(t, err)
+			seg := int(defaultChunkedKeepSegmentSize)
+			plain := bytes.Repeat([]byte("k"), 2*seg+5)
+			body := writeChunkedSegments(ctx, t, writer, [][]byte{plain[:seg], plain[seg : 2*seg], plain[2*seg:]})
+			fin, err := writer.Finalize(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, tc.protocol, fin.Manifest.Protocol)
+			tdf := bytes.Join([][]byte{body, fin.Data}, nil)
+			assert.Equal(t, tc.protocol == tdfAsKeep, keepstream.IsKeep(tdf))
+			if tc.protocol == tdfAsKeep {
+				assert.Equal(t, keepSegmentSize(defaultSegmentSize), fin.Manifest.DefaultSegmentSize)
+			}
+			assert.Equal(t, plain, decryptForTest(t, s, tdf, kasBundle.url))
+		})
+	}
+}
+
+// decryptForTest loads tdf against the fake KAS at kasURL and returns the
+// plaintext.
+func decryptForTest(t *testing.T, s SDK, tdf []byte, kasURL string) []byte {
+	t.Helper()
+	reader, err := s.LoadTDF(bytes.NewReader(tdf), WithKasAllowlist([]string{kasURL}))
+	require.NoError(t, err)
+	got, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	return got
+}
+
+// failOnceCipher fails its first encryption, then defers to inner.
+type failOnceCipher struct {
+	inner segmentCipher
+	fail  *bool
+}
+
+func (c failOnceCipher) EncryptInPlace(data []byte) ([]byte, []byte, error) {
+	if *c.fail {
+		*c.fail = false
+		return nil, nil, errors.New("injected encryption failure")
+	}
+	return c.inner.EncryptInPlace(data)
+}
+
 func TestChunkedKeepGeometry(t *testing.T) {
 	ctx := t.Context()
 	const segSize = 1024 - gcmOverhead
@@ -244,20 +305,53 @@ func TestChunkedKeepGeometry(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	t.Run("short non-final segment", func(t *testing.T) {
+	t.Run("short non-final segment is rejected when written", func(t *testing.T) {
 		writer, _ := newChunkedWriterForTest(ctx, t, WithChunkedKeepContainer(segSize))
+		full := bytes.Repeat([]byte("x"), segSize)
 		_, err := writer.WriteSegment(ctx, 0, []byte("short"))
 		require.NoError(t, err)
-		_, err = writer.WriteSegment(ctx, 1, []byte("tail"))
+		// Above a short segment.
+		_, err = writer.WriteSegment(ctx, 1, full)
+		require.ErrorIs(t, err, keepstream.ErrSegmentGeometry)
+
+		writer, _ = newChunkedWriterForTest(ctx, t, WithChunkedKeepContainer(segSize))
+		_, err = writer.WriteSegment(ctx, 2, []byte("tail"))
+		require.NoError(t, err)
+		// Short, below a higher index.
+		_, err = writer.WriteSegment(ctx, 1, []byte("short"))
+		require.ErrorIs(t, err, keepstream.ErrSegmentGeometry)
+		// The rejection reserved nothing: full segments still fit.
+		_, err = writer.WriteSegment(ctx, 0, full)
+		require.NoError(t, err)
+		_, err = writer.WriteSegment(ctx, 1, full)
 		require.NoError(t, err)
 		_, err = writer.Finalize(ctx)
-		require.ErrorIs(t, err, keepstream.ErrSegmentGeometry)
+		require.NoError(t, err)
+	})
+
+	t.Run("a failed write releases its geometry", func(t *testing.T) {
+		failing := true
+		cipher := func(dek []byte) (segmentCipher, error) {
+			inner, err := defaultSegmentCipherFactory(dek)
+			return failOnceCipher{inner: inner, fail: &failing}, err
+		}
+		writer, _ := newChunkedWriterForTest(ctx, t, WithChunkedKeepContainer(segSize), withChunkedCipherFactory(cipher))
+		// Segment 3 is short and fails to encrypt; its reservation goes.
+		_, err := writer.WriteSegment(ctx, 3, []byte("tail"))
+		require.Error(t, err)
+		full := bytes.Repeat([]byte("x"), segSize)
+		for i := range 5 {
+			_, err = writer.WriteSegment(ctx, i, full)
+			require.NoError(t, err, "segment %d", i)
+		}
+		_, err = writer.Finalize(ctx)
+		require.NoError(t, err)
 	})
 
 	t.Run("oversized segment", func(t *testing.T) {
 		writer, _ := newChunkedWriterForTest(ctx, t, WithChunkedKeepContainer(segSize))
 		_, err := writer.WriteSegment(ctx, 0, bytes.Repeat([]byte("x"), segSize+1))
-		require.ErrorIs(t, err, zipstream.ErrInvalidSize)
+		require.ErrorIs(t, err, ErrChunkedSegmentTooLarge)
 		// The failed write released its reservation.
 		_, err = writer.WriteSegment(ctx, 0, []byte("fits"))
 		require.NoError(t, err)

@@ -15,7 +15,7 @@ import (
 
 // SegmentResult contains the result of writing a segment
 type SegmentResult struct {
-	TDFData       io.Reader // Reader for the full TDF segment (nonce + encrypted data + zip structures)
+	TDFData       io.Reader // Reader for the full TDF segment (nonce + encrypted data + archive structures)
 	Index         int       `json:"index"`         // Segment index
 	Hash          string    `json:"hash"`          // Base64-encoded integrity hash
 	PlaintextSize int64     `json:"plaintextSize"` // Original data size
@@ -52,10 +52,12 @@ var (
 //
 // The Writer enables creation of TDF files by writing individual segments
 // that can arrive in any order. It handles encryption, integrity verification,
-// and proper ZIP archive structure generation.
+// and the archive structure: a Keep container by default, or ZIP with
+// [WithZipContainer].
 //
 // Key features:
-//   - Variable-length segments with sparse index support above index 0
+//   - Fixed-size Keep segments ([WithKeepSegmentSize]); with [WithZipContainer],
+//     variable-length segments with sparse index support above index 0
 //   - Out-of-order segment writing without buffering payloads
 //   - Memory-efficient handling through segment cleanup
 //   - Cryptographic assertions and integrity verification
@@ -99,7 +101,8 @@ type Writer struct {
 // The writer is initialized with secure defaults:
 //   - An HS256 root signature and GMAC segment hashes
 //   - AES-256-GCM encryption for all segments
-//   - Dynamic segment expansion supporting sparse indices (index 0 always required)
+//   - A Keep container whose segments hold [DefaultKeepSegmentSize] bytes,
+//     all but the last; [WithZipContainer] allows any sizes and sparse indices
 //   - Memory-efficient segment processing
 //
 // Configuration options can be provided to customize:
@@ -137,12 +140,19 @@ func NewWriter(ctx context.Context, opts ...Option[*WriterConfig]) (*Writer, err
 		return nil, fmt.Errorf("%w: %s", sdk.ErrUnsupportedSegmentIntegrityAlgorithm, config.segmentIntegrityAlg)
 	}
 
-	inner, err := sdk.NewChunkedWriter(ctx,
+	chunkedOpts := []sdk.ChunkedWriterOption{
 		sdk.WithChunkedInitialAttributes(config.initialAttributes),
 		sdk.WithChunkedDefaultKAS(config.initialDefaultKAS),
 		sdk.WithChunkedKeySplitter(xorSplitter{}),
 		sdk.WithChunkedTargetMode(config.targetMode),
-	)
+	}
+	switch {
+	case config.zipContainer:
+		chunkedOpts = append(chunkedOpts, sdk.WithChunkedZipContainer())
+	case config.keepSegmentSize != 0:
+		chunkedOpts = append(chunkedOpts, sdk.WithChunkedKeepContainer(config.keepSegmentSize))
+	}
+	inner, err := sdk.NewChunkedWriter(ctx, chunkedOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -158,13 +168,13 @@ func NewWriter(ctx context.Context, opts ...Option[*WriterConfig]) (*Writer, err
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control
-//   - index: Zero-based segment index (must be non-negative; sparse indices supported,
-//     but index 0 must eventually be written)
+//   - index: Zero-based segment index (must be non-negative; index 0 must
+//     eventually be written; sparse indices only with [WithZipContainer])
 //   - data: Raw data to encrypt and store in this segment
 //
 // Returns a SegmentResult whose TDFData reads the encrypted segment bytes that
-// should be stored/uploaded, and any error. Those bytes include ZIP structure
-// elements. They must be concatenated in ascending index order to form the
+// should be stored/uploaded, and any error. Those bytes include archive
+// structure elements. They must be concatenated in ascending index order to form the
 // payload, whatever order they were produced in.
 //
 // Error conditions:
@@ -174,7 +184,8 @@ func NewWriter(ctx context.Context, opts ...Option[*WriterConfig]) (*Writer, err
 //   - ErrAESGCMExhausted: The writer has attempted as many segment encryptions
 //     as its key safely allows; start a new TDF
 //   - Encryption errors: AES-GCM operation failures
-//   - Archive errors: ZIP structure creation failures
+//   - Archive errors: container structure creation failures, including a
+//     Keep segment that breaks the fixed geometry
 //
 // Example:
 //
@@ -204,7 +215,7 @@ func (w *Writer) WriteSegment(ctx context.Context, index int, data []byte) (*Seg
 // This method must be called after all segments have been written. It
 // generates the key splits for attribute-based access control, builds the
 // policy, signs any assertions, calculates the root integrity signature over
-// all segment hashes, and closes the ZIP archive.
+// all segment hashes, and closes the archive.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control
@@ -220,12 +231,13 @@ func (w *Writer) WriteSegment(ctx context.Context, index int, data []byte) (*Seg
 //
 // Error conditions:
 //   - ErrAlreadyFinalized: Finalize already called
-//   - ErrMissingSegmentZero: segment 0 was never written; it carries the payload's
-//     ZIP local file header, which every recorded offset is measured from
+//   - ErrMissingSegmentZero: segment 0 was never written; it carries the archive
+//     header, which every recorded offset is measured from
 //   - Missing segments: an index named by WithSegments that was never written
 //   - Key splitting failures: Invalid attributes or KAS configuration
 //   - Manifest generation errors: JSON marshaling failures
-//   - Archive finalization errors: ZIP structure generation failures
+//   - Archive finalization errors: container structure failures, such as a
+//     Keep index gap
 //
 // Example:
 //

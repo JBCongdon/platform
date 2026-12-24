@@ -32,8 +32,13 @@ import (
 // Callers must treat everything they hand these options as frozen until
 // Finalize returns.
 
-// withChunkedArchiveWriterFactory overrides the ZIP archive writer
-// factory used by the [ChunkedWriter]. The factory must not be nil.
+// defaultChunkedKeepSegmentSize is the plaintext segment size of the
+// default Keep container: CreateTDF's default, fitted to Keep.
+var defaultChunkedKeepSegmentSize = keepSegmentSize(defaultSegmentSize)
+
+// withChunkedArchiveWriterFactory overrides the archive writer factory used
+// by the [ChunkedWriter]; the manifest names the ZIP protocol unless another
+// option sets it. The factory must not be nil.
 func withChunkedArchiveWriterFactory(f archiveWriterFactory) ChunkedWriterOption {
 	return func(c *chunkedWriterConfig) error {
 		if f == nil {
@@ -44,7 +49,8 @@ func withChunkedArchiveWriterFactory(f archiveWriterFactory) ChunkedWriterOption
 	}
 }
 
-// WithChunkedKeepContainer writes the TDF as a Keep archive instead of ZIP.
+// WithChunkedKeepContainer sets the segment size of the Keep archive. Keep is
+// the default container, with segments of 1 MiB - 28 bytes.
 // segmentSize is the plaintext length of every segment but the last, which
 // may be shorter; segments must be written contiguously from index 0, and a
 // WithChunkedSegments subset must keep a contiguous prefix. segmentSize plus
@@ -62,6 +68,21 @@ func WithChunkedKeepContainer(segmentSize int64) ChunkedWriterOption {
 		c.archiveFactory = keepArchiveFactory(segmentSize, 0)
 		c.payloadProtocol = tdfAsKeep
 		c.segmentSize = segmentSize
+		return nil
+	}
+}
+
+// WithChunkedZipContainer writes the classic ZIP container instead of Keep,
+// for readers without Keep support or callers that need what only ZIP
+// allows: segments of differing sizes and the sparse index sets described at
+// WithChunkedSegments.
+//
+// Experimental: not part of the stable SDK API; may change or be removed.
+func WithChunkedZipContainer() ChunkedWriterOption {
+	return func(c *chunkedWriterConfig) error {
+		c.archiveFactory = zipArchiveWriterFactory
+		c.payloadProtocol = tdfAsZip
+		c.segmentSize = 0
 		return nil
 	}
 }
@@ -249,7 +270,9 @@ func WithChunkedMimeType(mimeType string) ChunkedFinalizeOption {
 // describes. Passing no indices emits every written segment in
 // ascending index order, which is what most callers want.
 //
-// The indices need not be contiguous. A caller that reserves a fixed
+// With the ZIP container (WithChunkedZipContainer) the indices need not
+// be contiguous; the Keep default requires indices 0..n-1 with every
+// segment but the last full. A ZIP caller that reserves a fixed
 // block of indices per upload part -- part N owning
 // [N*stride, (N+1)*stride) -- and fills only part of each block writes
 // a sparse index set by construction; listing it here is fine.

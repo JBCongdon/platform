@@ -4,6 +4,7 @@ package tdf
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -38,6 +39,52 @@ J3k6syxvf45mPrbtlhcELskXrquDtJOpIMQmEwfuV4j8iLNwVlsR2tAbClJi6UOy
 SQIDAQAB
 -----END PUBLIC KEY-----`
 )
+
+// newZipWriter is NewWriter on the ZIP container. Most cases here write
+// segments of differing sizes or sparse indices, which only ZIP allows;
+// TestWriterKeepContainer covers the Keep default.
+func newZipWriter(ctx context.Context, opts ...Option[*WriterConfig]) (*Writer, error) {
+	return NewWriter(ctx, append([]Option[*WriterConfig]{WithZipContainer()}, opts...)...)
+}
+
+// TestWriterKeepContainer checks the default Keep container: full segments
+// out of order, the fixed-geometry rejection, and WithKeepSegmentSize.
+func TestWriterKeepContainer(t *testing.T) {
+	ctx := t.Context()
+	attrs := []*policy.Value{
+		createTestAttribute("https://example.com/attr/Classification/value/Public", testKAS1, "kid1"),
+	}
+
+	t.Run("full segments out of order", func(t *testing.T) {
+		const size = 64*1024 - 28
+		writer, err := NewWriter(ctx, WithKeepSegmentSize(size))
+		require.NoError(t, err)
+		parts := [][]byte{bytes.Repeat([]byte("a"), size), bytes.Repeat([]byte("b"), size), []byte("tail")}
+		for _, i := range []int{2, 0, 1} {
+			_, err := writer.WriteSegment(ctx, i, parts[i])
+			require.NoError(t, err, "segment %d", i)
+		}
+		fin, err := writer.Finalize(ctx, WithAttributeValues(attrs))
+		require.NoError(t, err)
+		assert.Equal(t, "keep", fin.Manifest.Protocol)
+		assert.Equal(t, int64(size), fin.Manifest.DefaultSegmentSize)
+		assert.Len(t, fin.Manifest.Segments, 3)
+	})
+
+	t.Run("short segment before a later one", func(t *testing.T) {
+		writer, err := NewWriter(ctx)
+		require.NoError(t, err)
+		_, err = writer.WriteSegment(ctx, 0, []byte("short"))
+		require.NoError(t, err)
+		_, err = writer.WriteSegment(ctx, 1, []byte("next"))
+		require.Error(t, err)
+	})
+
+	t.Run("invalid segment size", func(t *testing.T) {
+		_, err := NewWriter(ctx, WithKeepSegmentSize(1000))
+		require.Error(t, err)
+	})
+}
 
 // TestWriterEndToEnd contains all the end-to-end test scenarios
 func TestWriterEndToEnd(t *testing.T) {
@@ -85,7 +132,7 @@ func testGetManifestIncludesInitialPolicy(t *testing.T) {
 		createTestAttribute("https://example.com/attr/Init/value/One", testKAS1, "kid1"),
 	}
 
-	writer, err := NewWriter(ctx, WithInitialAttributes(initAttrs))
+	writer, err := newZipWriter(ctx, WithInitialAttributes(initAttrs))
 	require.NoError(t, err)
 
 	// Pre-finalize manifest should include policy derived from initial attributes
@@ -118,7 +165,7 @@ func testGetManifestIncludesInitialPolicy(t *testing.T) {
 func testSparseIndicesInOrder(t *testing.T) {
 	ctx := t.Context()
 
-	writer, err := NewWriter(ctx)
+	writer, err := newZipWriter(ctx)
 	require.NoError(t, err)
 
 	sizes := map[int]int{
@@ -157,7 +204,7 @@ func testSparseIndicesInOrder(t *testing.T) {
 func testSparseIndicesOutOfOrder(t *testing.T) {
 	ctx := t.Context()
 
-	writer, err := NewWriter(ctx)
+	writer, err := newZipWriter(ctx)
 	require.NoError(t, err)
 
 	sizes := map[int]int{
@@ -204,7 +251,7 @@ func testInitialAttributesOnWriter(t *testing.T) {
 	}
 	initKAS := &policy.SimpleKasKey{KasUri: testKAS1, PublicKey: &policy.SimpleKasPublicKey{Algorithm: policy.Algorithm_ALGORITHM_RSA_2048, Kid: "kid1", Pem: mockRSAPublicKey1}}
 
-	writer, err := NewWriter(
+	writer, err := newZipWriter(
 		ctx,
 		WithInitialAttributes(initAttrs),
 		WithDefaultKASForWriter(initKAS),
@@ -233,7 +280,7 @@ func testInitialAttributesOnWriter(t *testing.T) {
 	assert.True(t, found, "policy should include initial attribute")
 
 	// Overrides at Finalize should take precedence
-	writer2, err := NewWriter(
+	writer2, err := newZipWriter(
 		ctx,
 		WithInitialAttributes(initAttrs),
 		WithDefaultKASForWriter(initKAS),
@@ -308,7 +355,7 @@ func testBasicTDFCreationFlow(t *testing.T) {
 	assert.Equal(t, TDFSpecVersion, finalizeResult.Manifest.TDFVersion, "TDF version should match expected")
 	assert.Equal(t, "application/octet-stream", finalizeResult.Manifest.MimeType, "Default MIME type should be set")
 	assert.True(t, finalizeResult.Manifest.IsEncrypted, "Payload should be marked as encrypted")
-	assert.Equal(t, "zip", finalizeResult.Manifest.Protocol, "Protocol should be zip")
+	assert.Equal(t, "keep", finalizeResult.Manifest.Protocol, "Protocol should be keep by default")
 	assert.Equal(t, "reference", finalizeResult.Manifest.Type, "Type should be reference")
 
 	// Verify key access objects
@@ -328,7 +375,7 @@ func testBasicTDFCreationFlow(t *testing.T) {
 func testSingleSegmentWithAttributes(t *testing.T) {
 	ctx := t.Context()
 
-	writer, err := NewWriter(ctx)
+	writer, err := newZipWriter(ctx)
 	require.NoError(t, err, "Failed to create TDF writer")
 
 	// Write test data
@@ -377,7 +424,7 @@ func testSingleSegmentWithAttributes(t *testing.T) {
 func testMultiSegmentFlow(t *testing.T) {
 	ctx := t.Context()
 
-	writer, err := NewWriter(ctx)
+	writer, err := newZipWriter(ctx)
 	require.NoError(t, err, "Failed to create TDF writer")
 
 	// Write multiple segments
@@ -428,7 +475,7 @@ func testMultiSegmentFlow(t *testing.T) {
 func testKeySplittingWithMultipleAttributes(t *testing.T) {
 	ctx := t.Context()
 
-	writer, err := NewWriter(ctx)
+	writer, err := newZipWriter(ctx)
 	require.NoError(t, err, "Failed to create TDF writer")
 
 	// Write test data
@@ -482,7 +529,7 @@ func testKeySplittingWithMultipleAttributes(t *testing.T) {
 func testManifestGeneration(t *testing.T) {
 	ctx := t.Context()
 
-	writer, err := NewWriter(ctx, WithIntegrityAlgorithm(RootHS256))
+	writer, err := newZipWriter(ctx, WithIntegrityAlgorithm(RootHS256))
 	require.NoError(t, err, "Failed to create TDF writer")
 
 	// Write test data
@@ -552,7 +599,7 @@ func testManifestGeneration(t *testing.T) {
 func testAssertionsAndMetadata(t *testing.T) {
 	ctx := t.Context()
 
-	writer, err := NewWriter(ctx)
+	writer, err := newZipWriter(ctx)
 	require.NoError(t, err, "Failed to create TDF writer")
 
 	// Write test data
@@ -624,7 +671,7 @@ func testErrorConditions(t *testing.T) {
 	ctx := t.Context()
 
 	t.Run("WriteAfterFinalize", func(t *testing.T) {
-		writer, err := NewWriter(ctx)
+		writer, err := newZipWriter(ctx)
 		require.NoError(t, err)
 
 		// Write and finalize
@@ -649,7 +696,7 @@ func testErrorConditions(t *testing.T) {
 	})
 
 	t.Run("InvalidSegmentIndex", func(t *testing.T) {
-		writer, err := NewWriter(ctx)
+		writer, err := newZipWriter(ctx)
 		require.NoError(t, err)
 
 		// Try negative segment index
@@ -658,7 +705,7 @@ func testErrorConditions(t *testing.T) {
 	})
 
 	t.Run("DuplicateSegment", func(t *testing.T) {
-		writer, err := NewWriter(ctx)
+		writer, err := newZipWriter(ctx)
 		require.NoError(t, err)
 
 		// Write segment twice
@@ -669,7 +716,7 @@ func testErrorConditions(t *testing.T) {
 	})
 
 	t.Run("FinalizeWithoutKASOrAttributes", func(t *testing.T) {
-		writer, err := NewWriter(ctx)
+		writer, err := newZipWriter(ctx)
 		require.NoError(t, err)
 
 		_, err = writer.WriteSegment(ctx, 0, []byte("test"))
@@ -682,7 +729,7 @@ func testErrorConditions(t *testing.T) {
 	})
 
 	t.Run("SegmentsNamesUnwrittenIndex", func(t *testing.T) {
-		writer, err := NewWriter(ctx)
+		writer, err := newZipWriter(ctx)
 		require.NoError(t, err)
 
 		_, err = writer.WriteSegment(ctx, 0, []byte("first"))
@@ -699,7 +746,7 @@ func testErrorConditions(t *testing.T) {
 	})
 
 	t.Run("SegmentZeroMissing", func(t *testing.T) {
-		writer, err := NewWriter(ctx)
+		writer, err := newZipWriter(ctx)
 		require.NoError(t, err)
 
 		_, err = writer.WriteSegment(ctx, 1, []byte("second"))
@@ -718,7 +765,7 @@ func testErrorConditions(t *testing.T) {
 func testXORReconstruction(t *testing.T) {
 	ctx := t.Context()
 
-	writer, err := NewWriter(ctx)
+	writer, err := newZipWriter(ctx)
 	require.NoError(t, err)
 
 	// Write test data
@@ -770,7 +817,7 @@ func testDifferentAttributeRules(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			writer, err := NewWriter(ctx)
+			writer, err := newZipWriter(ctx)
 			require.NoError(t, err)
 
 			_, err = writer.WriteSegment(ctx, 0, []byte("Rule test data"))
@@ -799,7 +846,7 @@ func testDifferentAttributeRules(t *testing.T) {
 func testOutOfOrderSegments(t *testing.T) {
 	ctx := t.Context()
 
-	writer, err := NewWriter(ctx)
+	writer, err := newZipWriter(ctx)
 	require.NoError(t, err)
 
 	// Write segments out of order: 2, 0, 1
@@ -960,7 +1007,7 @@ func testHybridXWingFlow(t *testing.T) {
 	privPEM, err := keyPair.PrivateKeyInPemFormat()
 	require.NoError(t, err)
 
-	writer, err := NewWriter(ctx)
+	writer, err := newZipWriter(ctx)
 	require.NoError(t, err)
 
 	_, err = writer.WriteSegment(ctx, 0, []byte("hybrid xwing test data"))
@@ -996,7 +1043,7 @@ func testHybridP256MLKEM768Flow(t *testing.T) {
 	privPEM, err := keyPair.PrivateKeyInPemFormat()
 	require.NoError(t, err)
 
-	writer, err := NewWriter(ctx)
+	writer, err := newZipWriter(ctx)
 	require.NoError(t, err)
 
 	_, err = writer.WriteSegment(ctx, 0, []byte("hybrid p256 mlkem768 test data"))
@@ -1032,7 +1079,7 @@ func testHybridP384MLKEM1024Flow(t *testing.T) {
 	privPEM, err := keyPair.PrivateKeyInPemFormat()
 	require.NoError(t, err)
 
-	writer, err := NewWriter(ctx)
+	writer, err := newZipWriter(ctx)
 	require.NoError(t, err)
 
 	_, err = writer.WriteSegment(ctx, 0, []byte("hybrid p384 mlkem1024 test data"))
@@ -1108,7 +1155,7 @@ func BenchmarkTDFCreation(b *testing.B) {
 
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			writer, err := NewWriter(ctx)
+			writer, err := newZipWriter(ctx)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -1132,7 +1179,7 @@ func BenchmarkTDFCreation(b *testing.B) {
 
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			writer, err := NewWriter(ctx)
+			writer, err := newZipWriter(ctx)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -1156,7 +1203,7 @@ func BenchmarkTDFCreation(b *testing.B) {
 
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			writer, err := NewWriter(ctx)
+			writer, err := newZipWriter(ctx)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -1183,7 +1230,7 @@ func testGetManifestBeforeAndAfterFinalize(t *testing.T) {
 	ctx := t.Context()
 
 	initKAS := &policy.SimpleKasKey{KasUri: testKAS3, PublicKey: &policy.SimpleKasPublicKey{Algorithm: policy.Algorithm_ALGORITHM_RSA_2048, Kid: "kid3", Pem: mockRSAPublicKey1}}
-	writer, err := NewWriter(ctx, WithDefaultKASForWriter(initKAS))
+	writer, err := newZipWriter(ctx, WithDefaultKASForWriter(initKAS))
 	require.NoError(t, err)
 
 	// Before writing any segment, stub manifest should still be available

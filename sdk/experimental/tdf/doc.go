@@ -13,11 +13,12 @@
 //
 // The tdf package enables streaming creation of TDF files with support for:
 //
-//   - Variable-length segments that can arrive out-of-order
+//   - Segments that can arrive out-of-order; fixed-size in the default Keep
+//     container, variable-length and sparse with WithZipContainer
 //   - Cryptographic assertions and integrity verification
 //   - Custom attribute-based access controls
 //   - Memory-efficient processing of large datasets
-//   - ZIP archive generation with proper central directory structures
+//   - Keep container generation by default, or ZIP with WithZipContainer
 //
 // # Basic Usage
 //
@@ -126,7 +127,7 @@
 //   - Custom cryptographic assertions with JWT-based integrity
 //   - Encrypted metadata storage within key access objects
 //   - Integrity: GMAC segment hashes under an HS256 root signature
-//   - ZIP64 format support for large files
+//   - Keep, or ZIP64 with WithZipContainer, for large files
 //   - Memory-optimized segment processing
 //
 // # Architecture
@@ -137,8 +138,8 @@
 //     writer and supplies multi-KAS ABAC key splitting
 //  2. TDF Layer (sdk.ChunkedWriter): Handles encryption, assertions, and TDF
 //     protocol logic
-//  3. Archive Layer (internal/zipstream): Manages ZIP file structure and
-//     segment assembly
+//  3. Archive Layer (internal/keepstream, or internal/zipstream with
+//     WithZipContainer): Manages the container structure and segment assembly
 //
 // This separation enables independent optimization of cryptographic operations
 // and file format handling. Callers who need only a single KAS can skip layer
@@ -176,7 +177,8 @@
 //
 //   - OpenTDF SDK readers (LoadTDF)
 //   - OpenTDF platform services
-//   - Standard ZIP tools (for archive structure inspection)
+//   - The keep tool, or standard ZIP tools with WithZipContainer (for
+//     archive structure inspection)
 //   - TDF specification version 4.3.0
 //
 // # Relationship to the Stable SDK
