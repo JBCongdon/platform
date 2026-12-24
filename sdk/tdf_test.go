@@ -3164,6 +3164,9 @@ func (s *TDFSuite) startBackend() {
 		withCustomAccessTokenSource(&ats),
 		WithTokenEndpoint("http://localhost:65432/auth/token"),
 		WithInsecurePlaintextConn(),
+		// This suite pins ZIP byte layout and sizes; tdf_keep_test.go
+		// covers the Keep container end to end.
+		WithDefaultTDFContainer(TDFContainerZIP),
 	)
 	s.Require().NoError(err)
 	s.sdk = sdk

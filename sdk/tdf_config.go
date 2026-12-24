@@ -155,6 +155,8 @@ type TDFConfig struct {
 	useHex                     bool
 	excludeVersionFromManifest bool
 	addDefaultAssertion        bool
+	// container is the archive format CreateTDF writes; Keep by default.
+	container TDFContainer
 	// maxSegmentEncryptions overrides maxAESGCMSegmentsPerDEK when non-zero.
 	// Only tests set it, through withMaxSegmentEncryptions.
 	maxSegmentEncryptions uint64

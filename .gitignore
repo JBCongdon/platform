@@ -90,3 +90,4 @@ otdfctl/*.tdf
 # Ignore go.cache
 otdfctl/.gocache
 # =========================
+.rutter/

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/opentdf/platform/lib/ocrypto"
-	"github.com/opentdf/platform/sdk/internal/zipstream"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -47,7 +46,7 @@ func TestCreateTDFKeyAccessTypesPassSchemaValidation(t *testing.T) {
 			)
 			require.NoError(t, err)
 
-			tdfReader, err := zipstream.NewTDFReader(bytes.NewReader(tdf.Bytes()))
+			tdfReader, err := openTDFContainer(bytes.NewReader(tdf.Bytes()), 0)
 			require.NoError(t, err)
 			manifest, err := tdfReader.Manifest()
 			require.NoError(t, err)

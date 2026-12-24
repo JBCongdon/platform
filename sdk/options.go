@@ -69,6 +69,9 @@ type config struct {
 type tdfFeatures struct {
 	// For backward compatibility, don't store the KID in the KAO.
 	noKID bool
+	// container is the default archive format for CreateTDF. A per-call
+	// WithContainer overrides it.
+	container TDFContainer
 }
 
 type PlatformConfiguration map[string]interface{}
@@ -226,6 +229,15 @@ func WithIPC() Option {
 func WithNoKIDInKAO() Option {
 	return func(c *config) {
 		c.tdfFeatures.noKID = true
+	}
+}
+
+// WithDefaultTDFContainer sets the archive format CreateTDF writes when the
+// call does not choose one with WithContainer. The default is Keep;
+// TDFContainerZIP produces TDFs readable by SDKs without Keep support.
+func WithDefaultTDFContainer(container TDFContainer) Option {
+	return func(c *config) {
+		c.tdfFeatures.container = container
 	}
 }
 

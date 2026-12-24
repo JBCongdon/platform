@@ -44,6 +44,28 @@ func withChunkedArchiveWriterFactory(f archiveWriterFactory) ChunkedWriterOption
 	}
 }
 
+// WithChunkedKeepContainer writes the TDF as a Keep archive instead of ZIP.
+// segmentSize is the plaintext length of every segment but the last, which
+// may be shorter; segments must be written contiguously from index 0, and a
+// WithChunkedSegments subset must keep a contiguous prefix. segmentSize plus
+// the 28-byte AES-GCM nonce and tag must be a power of two no larger than
+// 1 MiB -- for example 1 MiB - 28 or 256 KiB - 28. The manifest advertises
+// segmentSize.
+//
+// Experimental: not part of the stable SDK API; may change or be removed.
+func WithChunkedKeepContainer(segmentSize int64) ChunkedWriterOption {
+	return func(c *chunkedWriterConfig) error {
+		if !validKeepSegmentSize(segmentSize) {
+			return fmt.Errorf("chunked: Keep segment size %d: segment size + %d must be a power of two of at most 1 MiB",
+				segmentSize, gcmOverhead)
+		}
+		c.archiveFactory = keepArchiveFactory(segmentSize, 0)
+		c.payloadProtocol = tdfAsKeep
+		c.segmentSize = segmentSize
+		return nil
+	}
+}
+
 // withChunkedCipherFactory overrides the segment cipher factory used
 // by the [ChunkedWriter]. The factory must not be nil.
 func withChunkedCipherFactory(f segmentCipherFactory) ChunkedWriterOption {

@@ -84,7 +84,7 @@ type Reader struct {
 	connectOptions      []connect.ClientOption
 	manifest            Manifest
 	unencryptedMetadata []byte
-	tdfReader           zipstream.TDFReader
+	tdfReader           tdfContainerReader
 	cursor              int64
 	aesGcm              ocrypto.AesGcm
 	payloadSize         int64
@@ -214,7 +214,7 @@ func uuidSplitIDGenerator() string {
 // ceiling on a large stream now that the old 64 GB cap is gone. [WithSegmentSize] trades
 // that count against per-segment overhead.
 func (s SDK) CreateTDFContext(ctx context.Context, writer io.Writer, reader io.Reader, opts ...TDFOption) (*TDFObject, error) { //nolint:funlen, gocognit, lll // Better readability keeping it as is
-	tdfConfig, err := newTDFConfig(opts...)
+	tdfConfig, err := newTDFConfig(append([]TDFOption{WithContainer(s.tdfFeatures.container)}, opts...)...)
 	if err != nil {
 		return nil, fmt.Errorf("NewTDFConfig failed: %w", err)
 	}
@@ -229,6 +229,9 @@ func (s SDK) CreateTDFContext(ctx context.Context, writer io.Writer, reader io.R
 		return nil, fmt.Errorf("segment size too large: %d", segmentSize)
 	} else if segmentSize < minSegmentSize {
 		return nil, fmt.Errorf("segment size too small: %d", segmentSize)
+	}
+	if tdfConfig.container == TDFContainerKeep {
+		segmentSize = keepSegmentSize(segmentSize)
 	}
 
 	// These describe a payload whose length cannot be known before it is read: no
@@ -272,7 +275,7 @@ func (s SDK) CreateTDFContext(ctx context.Context, writer io.Writer, reader io.R
 		readBufSize = max(1, min(segmentSize, inputSize))
 	}
 
-	chunked, err := s.newTDFChunkedWriter(ctx, tdfConfig, zipMode, declaredSegments)
+	chunked, err := s.newTDFChunkedWriter(ctx, tdfConfig, segmentSize, zipMode, declaredSegments)
 	if err != nil {
 		return nil, err
 	}
@@ -345,7 +348,27 @@ func (s SDK) CreateTDFContext(ctx context.Context, writer io.Writer, reader io.R
 // The ZIP64 mode and segment count are decided by the caller, which is the only place
 // that knows whether the payload could be measured: declaredSegments is zero, and
 // zipMode zipstream.Zip64Always, for a payload that can only be measured by reading it.
-func (s SDK) newTDFChunkedWriter(ctx context.Context, tdfConfig *TDFConfig, zipMode zipstream.Zip64Mode, declaredSegments int) (*chunkedWriter, error) {
+// zipMode is ignored for the Keep container, which has no 32-bit layout.
+func (s SDK) newTDFChunkedWriter(ctx context.Context, tdfConfig *TDFConfig, segmentSize int64, zipMode zipstream.Zip64Mode, declaredSegments int) (*chunkedWriter, error) {
+	archiveFactory := func(c clock) zipstream.SegmentWriter {
+		archiveOpts := []zipstream.Option{
+			zipstream.WithZip64Mode(zipMode),
+			zipstream.WithClock(c.Now),
+		}
+		if declaredSegments > 0 {
+			archiveOpts = append(archiveOpts, zipstream.WithMaxSegments(declaredSegments))
+		}
+		return zipstream.NewSegmentTDFWriter(declaredSegments, archiveOpts...)
+	}
+	payloadProtocol := tdfAsZip
+	if tdfConfig.container == TDFContainerKeep {
+		if !validKeepSegmentSize(segmentSize) {
+			return nil, fmt.Errorf("segment size %d cannot be written as Keep", segmentSize)
+		}
+		archiveFactory = keepArchiveFactory(segmentSize, declaredSegments)
+		payloadProtocol = tdfAsKeep
+	}
+
 	dek := make([]byte, kKeySize)
 	if _, err := io.ReadFull(rand.Reader, dek); err != nil {
 		return nil, fmt.Errorf("fail to create a new split key: %w", err)
@@ -357,19 +380,11 @@ func (s SDK) newTDFChunkedWriter(ctx context.Context, tdfConfig *TDFConfig, zipM
 	}
 
 	return newChunkedWriter(chunkedWriterConfig{
-		archiveFactory: func(c clock) zipstream.SegmentWriter {
-			archiveOpts := []zipstream.Option{
-				zipstream.WithZip64Mode(zipMode),
-				zipstream.WithClock(c.Now),
-			}
-			if declaredSegments > 0 {
-				archiveOpts = append(archiveOpts, zipstream.WithMaxSegments(declaredSegments))
-			}
-			return zipstream.NewSegmentTDFWriter(declaredSegments, archiveOpts...)
-		},
-		cipherFactory: defaultSegmentCipherFactory,
-		clock:         systemClock{},
-		dek:           dek,
+		archiveFactory:  archiveFactory,
+		payloadProtocol: payloadProtocol,
+		cipherFactory:   defaultSegmentCipherFactory,
+		clock:           systemClock{},
+		dek:             dek,
 		// Set together, at construction, because they have to be: hex-then-base64
 		// signatures are written during WriteSegment, long before any Finalize
 		// option is seen, and a manifest carrying one setting without the other
@@ -377,7 +392,7 @@ func (s SDK) newTDFChunkedWriter(ctx context.Context, tdfConfig *TDFConfig, zipM
 		excludeVersion: tdfConfig.excludeVersionFromManifest,
 		keyAccess:      staticKeyAccess{kaos: kaos, policy: base64Policy},
 		maxEncryptions: tdfConfig.maxSegmentEncryptions,
-		segmentSize:    tdfConfig.defaultSegmentSize,
+		segmentSize:    segmentSize,
 		useHex:         tdfConfig.useHex,
 	})
 }
@@ -901,9 +916,9 @@ func (s SDK) LoadTDF(reader io.ReadSeeker, opts ...TDFReaderOption) (*Reader, er
 	}
 
 	// create tdf reader
-	tdfReader, err := zipstream.NewTDFReader(reader, zipstream.WithTDFManifestMaxSize(config.maxManifestSize))
+	tdfReader, err := openTDFContainer(reader, config.maxManifestSize)
 	if err != nil {
-		return nil, fmt.Errorf("zipstream.NewTDFReader failed: %w", err)
+		return nil, err
 	}
 	useGlobalFulfillableObligations := len(config.fulfillableObligationFQNs) == 0 && len(s.fulfillableObligationFQNs) > 0
 	if useGlobalFulfillableObligations {

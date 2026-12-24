@@ -393,6 +393,10 @@ type chunkedWriterConfig struct {
 	// to crypto/rand.Reader.
 	rand io.Reader
 
+	// payloadProtocol is the manifest payload protocol, naming the
+	// archive container. Empty means tdfAsZip.
+	payloadProtocol string
+
 	// segmentSize is the plaintext segment size advertised in the
 	// manifest. Zero means "report the first segment's actual size",
 	// which is right when every segment is the same length.
@@ -539,6 +543,9 @@ type chunkedWriter struct {
 	// segments records per-index slots, reserved and then written.
 	segments map[int]*segmentSlot
 
+	// payloadProtocol names the archive container in the manifest.
+	payloadProtocol string
+
 	// segmentSize is the plaintext segment size to advertise in the
 	// manifest, or zero to infer it from the first segment.
 	segmentSize int64
@@ -611,6 +618,10 @@ func newChunkedWriter(cfg chunkedWriterConfig) (*chunkedWriter, error) {
 	if maxEncryptions == 0 {
 		maxEncryptions = maxAESGCMSegmentsPerDEK
 	}
+	payloadProtocol := cfg.payloadProtocol
+	if payloadProtocol == "" {
+		payloadProtocol = tdfAsZip
+	}
 	return &chunkedWriter{
 		archiveWriter:     cfg.archiveFactory(cfg.clock),
 		block:             block,
@@ -620,6 +631,7 @@ func newChunkedWriter(cfg chunkedWriterConfig) (*chunkedWriter, error) {
 		initialAttributes: cfg.initialAttributes,
 		initialDefaultKAS: cfg.initialDefaultKAS,
 		keyAccess:         keyAccess,
+		payloadProtocol:   payloadProtocol,
 		segments:          make(map[int]*segmentSlot),
 		segmentSize:       cfg.segmentSize,
 		useHex:            cfg.useHex,
@@ -871,7 +883,14 @@ func (w *chunkedWriter) WriteSegment(ctx context.Context, index int, data []byte
 	// close that window by serializing every segment write, which is the one
 	// thing this writer exists not to do.
 	archiveWriteAttempted = true
-	header, err := w.archiveWriter.WriteSegment(ctx, index, uint64(encryptedSize), crc)
+	// An archive that hashes segment content (Keep) gets the bytes; the
+	// nonce and ciphertext are passed as parts to avoid a copy.
+	var header []byte
+	if cw, ok := w.archiveWriter.(segmentContentWriter); ok {
+		header, err = cw.WriteSegmentContent(ctx, index, crc, nonce, ciphertext)
+	} else {
+		header, err = w.archiveWriter.WriteSegment(ctx, index, uint64(encryptedSize), crc)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("write segment %d to archive: %w", index, err)
 	}
@@ -1141,7 +1160,7 @@ func (w *chunkedWriter) buildManifest(ctx context.Context, cfg *chunkedFinalizeC
 		Payload: Payload{
 			IsEncrypted: true,
 			MimeType:    cfg.mimeType,
-			Protocol:    tdfAsZip,
+			Protocol:    w.payloadProtocol,
 			Type:        tdfZipReference,
 			URL:         zipstream.TDFPayloadFileName,
 		},

@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "enabled": true,
+  "projectId": "platform",
+  "projectName": "platform",
+  "manager": "rutter-project-manager/platform",
+  "executor": "rutter-project-executor/platform",
+  "cadenceMinutes": 15,
+  "portfolioCoordination": false,
+  "releaseTrainManagement": true,
+  "upwardReporting": true,
+  "approvalRequiredForRisk": true,
+  "workHierarchy": {
+    "epic": {
+      "id": "local:platform:epic",
+      "title": "platform roadmap",
+      "source": "rutter-local"
+    },
+    "feature": {
+      "id": "local:platform:feature",
+      "title": "Automatic project management",
+      "source": "rutter-local"
+    },
+    "story": {
+      "id": "local:platform:story",
+      "title": "Active manager objective",
+      "source": "rutter-local"
+    },
+    "acceptanceCriteria": [
+      "Complete the selected objective without bypassing its evidence gates.",
+      "Pass focused tests, Rutter reconciliation, and Rutter audit or check before completion."
+    ],
+    "status": "local-review-required"
+  }
+}

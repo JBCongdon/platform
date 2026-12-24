@@ -1,0 +1,25 @@
+exclude_paths:
+  - node_modules/**
+  - dist/**
+  - .rutter/**
+
+detectors:
+  project-layout: true
+  project-git-state: true
+  agent-adapters: false
+  policy-config: true
+  markdown-links: true
+  adr-quality: true
+  plan-state: true
+  adr-references: true
+  docs-surface: true
+  setup-duplicates: true
+  doc-conflicts: false
+  go-unused-deps: false
+
+drift_budget:
+  high_confidence_findings_max: 0
+  medium_confidence_findings_max: 15
+
+plans:
+  stale_after_days: 30
