@@ -25,6 +25,7 @@ import (
 	"github.com/opentdf/platform/sdk/audit"
 	"github.com/opentdf/platform/sdk/auth"
 	"github.com/opentdf/platform/sdk/httputil"
+	"github.com/opentdf/platform/sdk/internal/keepstream"
 	"github.com/opentdf/platform/sdk/sdkconnect"
 	"github.com/xeipuuv/gojsonschema"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -440,7 +441,7 @@ func (t TdfType) String() string {
 // ZIP file Signature
 var zipSignature = []byte{0x50, 0x4B, 0x03, 0x04}
 
-// GetTdfType returns the type of TDF based on the reader.
+// GetTdfType returns the type of TDF based on the reader. ZIP and Keep containers are both Standard.
 // Reader is reset after the check.
 func GetTdfType(reader io.ReadSeeker) TdfType {
 	numBytes := 4
@@ -460,8 +461,8 @@ func GetTdfType(reader io.ReadSeeker) TdfType {
 		return Invalid
 	}
 
-	// Check if the first 4 bytes match the ZIP signature
-	if bytes.Equal(buffer, zipSignature) {
+	// A Standard TDF is wrapped in either a ZIP or a Keep container.
+	if bytes.Equal(buffer, zipSignature) || keepstream.IsKeep(buffer) {
 		return Standard
 	}
 

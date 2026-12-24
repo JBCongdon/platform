@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -324,6 +325,16 @@ func Test_GetType_TDF(t *testing.T) {
 	tdfType := sdk.GetTdfType(in)
 
 	assert.Equal(t, sdk.Standard, tdfType)
+}
+
+func Test_GetType_KeepTDF(t *testing.T) {
+	// A Keep container header: magic, then version and flags.
+	in := bytes.NewReader([]byte{'K', 'E', 'E', 'P', 0, 1, 0, 0})
+
+	assert.Equal(t, sdk.Standard, sdk.GetTdfType(in))
+	pos, err := in.Seek(0, io.SeekCurrent)
+	require.NoError(t, err)
+	assert.Zero(t, pos, "GetTdfType rewinds the reader")
 }
 
 func Test_GetType_InvalidTDF(t *testing.T) {
