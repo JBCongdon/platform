@@ -130,3 +130,18 @@ func TestRangeWriter(t *testing.T) {
 	assert.Equal(t, 3, n)
 	assert.Equal(t, "xyz", out.String())
 }
+
+func TestContainerOptions(t *testing.T) {
+	for _, name := range []string{"", "keep", "ZIP"} {
+		opts, err := containerOptions(name)
+		require.NoError(t, err, name)
+		if name == "" {
+			require.Empty(t, opts)
+		} else {
+			require.Len(t, opts, 1, name)
+		}
+	}
+
+	_, err := containerOptions("tar")
+	require.ErrorContains(t, err, "unknown container")
+}

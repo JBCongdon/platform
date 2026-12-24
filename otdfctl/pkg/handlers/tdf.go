@@ -39,7 +39,10 @@ type TDFInspect struct {
 
 // EncryptOptions carries the non-stream inputs to Encrypt.
 type EncryptOptions struct {
-	TDFType              string
+	TDFType string
+	// Container selects the container format: "keep" or "zip". Empty uses the
+	// SDK default, which is Keep.
+	Container            string
 	Attributes           []string
 	MimeType             string
 	KASURLPath           string
@@ -106,10 +109,31 @@ func (h Handler) Encrypt(ctx context.Context, out io.Writer, in io.Reader, o Enc
 			opts = append(opts, sdk.WithTargetMode(o.TargetMode))
 		}
 
-		_, err := h.sdk.CreateTDFContext(ctx, out, in, opts...)
+		containerOpts, err := containerOptions(o.Container)
+		if err != nil {
+			return err
+		}
+		opts = append(opts, containerOpts...)
+
+		_, err = h.sdk.CreateTDFContext(ctx, out, in, opts...)
 		return err
 	default:
 		return errors.New("unknown TDF type")
+	}
+}
+
+// containerOptions maps the --container flag to SDK options. The empty string
+// adds none, leaving the SDK default (Keep) in place.
+func containerOptions(name string) ([]sdk.TDFOption, error) {
+	switch strings.ToLower(name) {
+	case "":
+		return nil, nil
+	case "keep":
+		return []sdk.TDFOption{sdk.WithContainer(sdk.TDFContainerKeep)}, nil
+	case "zip":
+		return []sdk.TDFOption{sdk.WithContainer(sdk.TDFContainerZIP)}, nil
+	default:
+		return nil, fmt.Errorf("unknown container %q: want keep or zip", name)
 	}
 }
 

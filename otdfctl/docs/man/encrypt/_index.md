@@ -35,6 +35,12 @@ command:
         - ztdf
         - tdf3
       default: ztdf
+    - name: container
+      description: The container that wraps the TDF manifest and payload. keep writes a Keep container, which verifies the manifest and supports cheaper random access; zip writes the original ZIP container for readers that do not support Keep. Decrypt reads either.
+      enum:
+        - keep
+        - zip
+      default: keep
     - name: kas-url-path
       description: DEPRECATED Use platform KAS grants and well-known base-key discovery. URL path to the KAS service at the platform endpoint domain. Leading slash is required if needed.
       default: /kas

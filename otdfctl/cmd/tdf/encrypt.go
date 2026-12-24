@@ -99,6 +99,7 @@ func encryptRun(cmd *cobra.Command, args []string) {
 	fileMimeType := c.Flags.GetOptionalString("mime-type")
 	attrValues = c.Flags.GetStringSlice("attr", attrValues, cli.FlagsStringSliceOptions{Min: 0})
 	tdfType := c.Flags.GetOptionalString("tdf-type")
+	container := c.Flags.GetOptionalString("container")
 	kasURLPath := c.Flags.GetOptionalString("kas-url-path")
 	wrappingKeyAlgStr := c.Flags.GetOptionalString("wrapping-key-algorithm")
 	targetMode := c.Flags.GetOptionalString("target-mode")
@@ -204,6 +205,7 @@ func encryptRun(cmd *cobra.Command, args []string) {
 	// Do the encryption
 	err = h.Encrypt(c.Context(), dest, in, handlers.EncryptOptions{
 		TDFType:              tdfType,
+		Container:            container,
 		Attributes:           attrValues,
 		MimeType:             fileMimeType,
 		KASURLPath:           kasURLPath,
@@ -257,6 +259,11 @@ func InitEncryptCommand() {
 		encryptDoc.GetDocFlag("tdf-type").Name,
 		encryptDoc.GetDocFlag("tdf-type").Default,
 		encryptDoc.GetDocFlag("tdf-type").Description,
+	)
+	encryptDoc.Flags().String(
+		encryptDoc.GetDocFlag("container").Name,
+		encryptDoc.GetDocFlag("container").Default,
+		encryptDoc.GetDocFlag("container").Description,
 	)
 	encryptDoc.Flags().StringP(
 		encryptDoc.GetDocFlag("wrapping-key-algorithm").Name,
