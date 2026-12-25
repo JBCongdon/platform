@@ -135,6 +135,11 @@ func NewClient(config Config) (*Client, error) {
 	if config.Command == "" {
 		return nil, fmt.Errorf("%w: command is required", ErrUnavailable)
 	}
+	// Fail at startup, not on the first decision, when the sidecar is missing.
+	if _, err := exec.LookPath(config.Command); err != nil {
+		return nil, fmt.Errorf("%w: sidecar [%s] not found; build it with `make plot-relations`: %w",
+			ErrUnavailable, config.Command, err)
+	}
 	if config.Timeout <= 0 {
 		config.Timeout = 5 * time.Second //nolint:mnd // documented default
 	}

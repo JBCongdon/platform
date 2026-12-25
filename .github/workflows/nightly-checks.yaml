@@ -34,6 +34,8 @@ jobs:
       - run: |
           ./.github/scripts/init-temp-keys.sh
           cp opentdf-dev.yaml opentdf.yaml
+          # CI cannot fetch the private Plot repository; run the in-process engine.
+          yq eval 'del(.services.authorization.relationship_engine)' -i opentdf.yaml
         working-directory: platform
       - name: Added Trusted Certs
         run: |

@@ -162,7 +162,7 @@ clean:
 	for m in $(MODS); do (cd $$m && go clean) || exit 1; done
 	rm -f opentdf otdfctl/otdfctl
 
-build: proto-generate connect-wrapper-generate opentdf sdk/sdk otdfctl/otdfctl
+build: proto-generate connect-wrapper-generate opentdf sdk/sdk otdfctl/otdfctl plot-relations
 
 opentdf: $(shell find service)
 	go build -o opentdf -v service/main.go
@@ -172,6 +172,11 @@ sdk/sdk: $(shell find sdk)
 
 otdfctl/otdfctl: $(shell find otdfctl)
 	(cd otdfctl && go build -o otdfctl .)
+
+# The Plot relationship sidecar the authorization service runs (ADR-0005).
+.PHONY: plot-relations
+plot-relations:
+	(cd service/plot-relations && cargo build --release)
 
 docker-build: build
 	docker build -t opentdf .

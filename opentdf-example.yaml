@@ -47,7 +47,14 @@ services:
   #   enabled: true
   #   list_request_limit_default: 1000
   #   list_request_limit_max: 2500
-  # authorization:
+  # Plot answers attribute entitlement from relationship paths (ADR-0002).
+  # Build the sidecar first: make plot-relations. Remove this block to use
+  # the in-process engine.
+  authorization:
+    relationship_engine:
+      engine: plot
+      command: service/plot-relations/target/release/plot-relations
+      timeout: 5s
   #   entitlement_policy_cache:
   #     enabled: false
   #     refresh_interval: 30s

@@ -232,6 +232,8 @@ jobs:
           mkcert -install
           mkcert -cert-file ./keys/platform.crt -key-file ./keys/platform-key.pem localhost
           cp opentdf-dev.yaml opentdf.yaml
+          # CI cannot fetch the private Plot repository; run the in-process engine.
+          yq eval 'del(.services.authorization.relationship_engine)' -i opentdf.yaml
           yq eval '.server.tls.enabled = true' -i opentdf.yaml
       - name: Added Trusted Certs
         run: |
@@ -302,6 +304,8 @@ jobs:
           mkcert -install
           mkcert -cert-file ./keys/platform.crt -key-file ./keys/platform-key.pem localhost
           cp opentdf-dev.yaml opentdf.yaml
+          # CI cannot fetch the private Plot repository; run the in-process engine.
+          yq eval 'del(.services.authorization.relationship_engine)' -i opentdf.yaml
           yq eval '.server.tls.enabled = true' -i opentdf.yaml
           yq eval '.server.trace.enabled = true' -i opentdf.yaml
       - name: Added Trusted Certs

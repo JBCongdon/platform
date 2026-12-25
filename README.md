@@ -1,5 +1,31 @@
 # OpenTDF
 
+> [!IMPORTANT]
+> **This is a fork (JBCongdon/platform).** It runs like upstream OpenTDF with two changes:
+>
+> - **Keep is the TDF container.** The Go SDK and otdfctl write the payload and manifest in a Keep
+>   archive instead of ZIP, and read both formats. Write ZIP with `sdk.WithContainer(sdk.TDFContainerZIP)`,
+>   `sdk.WithDefaultTDFContainer(...)` or `otdfctl encrypt --container zip`. Upstream JS and Java SDKs,
+>   and Go SDKs from upstream, read ZIP only. (ADR-0001, ADR-0004)
+> - **Plot answers authorization.** The authorization service reads attribute entitlement from Plot
+>   relationship paths; the allOf, anyOf and hierarchy rules still run in Go. It is on in
+>   `opentdf-dev.yaml` and `opentdf-example.yaml`. (ADR-0002, ADR-0003, ADR-0005)
+>
+> Quick start (from the repository root):
+>
+> ```sh
+> .github/scripts/init-temp-keys.sh
+> docker compose up -d
+> make plot-relations             # Plot sidecar; needs Rust and read access to the Plot repository
+> cp opentdf-dev.yaml opentdf.yaml
+> go run ./service provision keycloak
+> go run ./service start
+> ```
+>
+> Then encrypt with `otdfctl` built from this repository (`make otdfctl/otdfctl`). The demo in
+> `test/keep-plot-demo` shows both changes against a running platform. Decisions are in
+> `.project/decisions`.
+
 ![Vulnerability Check](https://github.com/opentdf/platform/actions/workflows/vulnerability-check.yaml/badge.svg?branch=main)
 
 > [!NOTE]

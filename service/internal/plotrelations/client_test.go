@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -113,6 +114,12 @@ func TestClientClosed(t *testing.T) {
 func TestNewClientRequiresCommand(t *testing.T) {
 	_, err := NewClient(Config{})
 	require.ErrorIs(t, err, ErrUnavailable)
+}
+
+func TestNewClientRequiresBuiltSidecar(t *testing.T) {
+	_, err := NewClient(Config{Command: filepath.Join(t.TempDir(), "plot-relations")})
+	require.ErrorIs(t, err, ErrUnavailable)
+	require.ErrorContains(t, err, "make plot-relations")
 }
 
 // TestPlotSidecar exercises the real plot-relations binary when PLOT_RELATIONS_BIN is set.
