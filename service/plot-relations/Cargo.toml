@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 # Plot is a library dependency, pinned to the commit that adds kernel::relations.
-plot = { git = "https://github.com/Sverdrup-Systems/rutter.git", rev = "b7091db82728bef24096c3765d9bbe9522ab6cca" }
+plot = { git = "https://github.com/Sverdrup-Systems/rutter.git", rev = "e054bbe26b088746fcc9c7b41a202583af9e1141" }
 serde_json = "1"
 
 [profile.release]

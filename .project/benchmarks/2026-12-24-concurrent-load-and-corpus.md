@@ -73,19 +73,46 @@ Reading the table:
   engines. Their cost is in Go, not in Plot.
 - Analyst sweeps through Plot reach about 84,000 decisions/s, a quarter of
   in-process.
-- Cold start and policy change remain the weak points: each new revision
-  costs a Plot commit that rebuilds indexes and serializes the whole graph.
+- Cold start and policy change were the weak points: each new revision
+  cost a Plot commit that rebuilt indexes and serialized the whole graph
+  (fixed below).
   With 32 workers, cold-start throughput rises from about 1,000 to about
   4,900 req/s over the first 9 s.
 
+### Incremental Plot commits (Plot e054bbe2, Rutter ADR-0285)
+
+Plot now advances a persistent adjacency and a homomorphic content digest
+(`lthash16:`) from each commit's delta. A reach at a past revision is a
+lookup, and a node deletion no longer scans every edge. Below are both
+sidecars, measured in one session on the committed load test (2 s cells,
+32 workers unless noted).
+
+| Workload | Plot b7091db8 | Plot e054bbe2 |
+|---|---|---|
+| cold-start | 979 (p50 28.9 ms) | 4,412 (p50 6.1 ms) |
+| interactive/cached | 5,380 | 4,525 |
+| interactive/jit | 5,418 | 5,685 |
+| entitlements, 1 worker | 59 | 165 |
+| under policy change, 16 workers, 4 s, three runs | 641 / 532 / 896 | 540 / 1,040 / 1,233 |
+
+Steady-state cells vary by about ±15% from run to run. In the Plot library's
+own benchmark (rutter engines/plot/examples/relations_load.rs, 2,000
+programs), a commit with its read fell from 14 ms to 0.2 ms, and a
+past-revision read from 17.7 ms to 7 µs. Both stay flat up to 8,000
+programs.
+
+The steady-state ceiling did not move, and Plot is not what sets it. During
+interactive/cached, a sample of the sidecar spent 81% of its time blocked in
+read() waiting for the next request. Each decision makes one round trip on
+one pipe under the client mutex. That mutex also covers both JSON encodings
+of the request and both decodings of the response.
+
 ### Remaining work
 
-- Plot commits and past-revision reads cost O(graph). Incremental indexes and
-  an incremental digest belong in the Plot library, which this fork pins
-  (ADR-0005); they are not fixed here.
-- More than one sidecar would lift the single-process ceiling. A decision
-  must still read one revision, so a pool needs revision-aware routing or one
-  shared store.
+- Lift the single-pipe ceiling in the client. Encode outside the lock, and
+  pipeline requests by id. Past-revision reads are now cheap, so a decision
+  can pin its revision with `at` instead of holding the engine. More than
+  one sidecar would still need revision-aware routing.
 - The authorization service builds a PDP per request (the jit row), so its
   cold-start behavior matches the jit workload.
 
