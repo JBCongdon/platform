@@ -9,6 +9,12 @@ One current state per objective. Older states move to `.project/archive/status-h
 
 <!-- rutter:objectives:start -->
 
+### Run the OpenTDF fork standalone: Keep container, Plot authorization, no dependency on the Rutter checkout
+
+State: Done on JBCongdon/platform keep-container. service/plot-relations builds the Plot sidecar from Plot pinned at b7091db8 (ADR-0005). Plot engine tests and the capability demo pass against it. The local checkout is ~/Dev/github.com/JBCongdon/platform with the fork as origin. Open from the capability objective: per-field manifest exposure, evidence in GetDecision, Keep manifest-first layout.
+
+Updated: 2026-12-25
+
 ### Show, test and demo the Keep and Plot capabilities
 
 State: In progress. Done: decision evidence (audit log, why.sh), revision-churn fix, otdfctl encrypt --container, self-checking demo, SDK integrity test, federated coalition policy differential test (10 nations, 5,200 programs, oracle-checked across in-process, reference and Plot) and the scale fix it exposed (targeted value-scope sync; Plot decisions about 1 ms flat to 5,200 programs). Open: granular per-field manifest exposure (ADR); evidence in the GetDecision response (ADR); cross-platform federation (separate platforms, KAS and IdPs) untested; concurrent load test; historical At queries.
