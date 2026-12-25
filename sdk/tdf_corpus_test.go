@@ -98,6 +98,7 @@ func Test_CorpusInspection(t *testing.T) {
 type corpusObject struct {
 	data      []byte
 	payloadAt int // offset of a payload byte, for corruption
+	size      int // payload size, for corpora generated from an index
 	kid       string
 	fqns      []string
 	corrupt   bool

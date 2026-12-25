@@ -93,9 +93,9 @@ against the OpenTDF specification text, which may differ from the SDK.
   (Test_KeepContainer_Tamper, "unbound manifest field"); that is corruption
   detection, not tamper resistance. The Keep reader's VerifyPayload checks
   the whole payload against its catalog hash without a key. Over a
-  3,000-object corpus it flagged all 300 objects with one flipped payload
-  byte, with no false alarms; the ZIP reader flagged none, because ZIP has
-  no unkeyed payload check (Test_CorpusInspection).
+  1,000,000-object corpus it flagged all 100,000 objects with one flipped
+  payload byte, with no false alarms; the ZIP reader flagged none, because
+  ZIP has no unkeyed payload check (Test_CorpusAtScale).
 
 Result: an inspector without a key cannot tell an intact object from a
 modified one. Signed TDF3 assertions are a partial mechanism, not a
@@ -205,7 +205,7 @@ the only place they exist (Keep engine ADR-0001 and its stack integration bounda
 | Inspections that need a payload key | 0 |
 | Bytes read per inspection | Constant; independent of payload size. Met today with seekable sources, ZIP and Keep (G4) |
 | Dependent read round trips per inspection | Fewer than today's 7 (ZIP) and 5 (Keep); 1 is the floor |
-| Time to answer "which objects are affected by key or attribute X" across N objects | To be set per deployment; recorded against corpus size. Measured in memory: 3,000 objects inventoried in 17 ms with 8 workers, each query then under 0.2 ms (benchmarks, concurrent load and corpus, 2026-12-24) |
+| Time to answer "which objects are affected by key or attribute X" across N objects | To be set per deployment; recorded against corpus size. Measured on local disk: 1,000,000 objects inventoried in 21 s (Keep) or 24 s (ZIP) with 32 workers, then each query under 0.1 s (benchmarks, load and corpus at scale, 2026-12-24) |
 | Cost of a bulk policy update | Proportional to metadata size; no payload re-encryption |
 | Sensitive attribute values shown to uncleared inspectors | 0 |
 | Tampering detectable without a key | Yes. Today, as far as this review found: no. Corruption is detectable without a key in Keep; it is not in ZIP. |
