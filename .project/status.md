@@ -11,7 +11,7 @@ One current state per objective. Older states move to `.project/archive/status-h
 
 ### Run the OpenTDF fork standalone: Keep container, Plot authorization, no dependency on the Rutter checkout
 
-State: Done on JBCongdon/platform keep-container. service/plot-relations builds the Plot sidecar from Plot pinned at b7091db8 (ADR-0005). Plot engine tests and the capability demo pass against it. The local checkout is ~/Dev/github.com/JBCongdon/platform with the fork as origin. Open from the capability objective: per-field manifest exposure, evidence in GetDecision, Keep manifest-first layout.
+State: Done. Fork main and keep-container are both 63700063. A fresh clone that follows the README (make plot-relations, cp opentdf-dev.yaml opentdf.yaml, go run ./service start) runs with Keep as the container and Plot answering authorization; the capability demo passed on that clone. Without the sidecar the service refuses to start with a make plot-relations hint. Limits: the Plot repository is private, so building the sidecar needs read access; CI drops the Plot block; the Docker image has no sidecar; upstream JS and Java SDKs read ZIP only.
 
 Updated: 2026-12-25
 

@@ -2,6 +2,14 @@
 
 Archived by Rutter, newest first. Agents read this only when a task depends on older history.
 
+## 2026-12-25 02:18 UTC — superseded
+
+##### Run the OpenTDF fork standalone: Keep container, Plot authorization, no dependency on the Rutter checkout
+
+State: Done on JBCongdon/platform keep-container. service/plot-relations builds the Plot sidecar from Plot pinned at b7091db8 (ADR-0005). Plot engine tests and the capability demo pass against it. The local checkout is ~/Dev/github.com/JBCongdon/platform with the fork as origin. Open from the capability objective: per-field manifest exposure, evidence in GetDecision, Keep manifest-first layout.
+
+Updated: 2026-12-25
+
 ## 2026-12-25 00:13 UTC — superseded
 
 ##### Show, test and demo the Keep and Plot capabilities
