@@ -15,4 +15,5 @@ This committed directory is the authoritative, provider-independent entry point 
 - [Assumptions](knowledge/assumptions.md)
 - [Operations](knowledge/operations.md)
 - [Security](knowledge/security.md)
+- [TDF inspection outcome brief](knowledge/tdf-inspection-outcomes.md)
 - [Session handoff](sessions/handoff.md)
