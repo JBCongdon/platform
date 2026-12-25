@@ -38,6 +38,8 @@ type Service struct {
 	cache *EntitlementPolicyCache
 	// relations is the long-lived relationship engine client, nil when disabled.
 	relations *plotrelations.Client
+	// graph maintains the policy in the relationship engine; decisions read its snapshots.
+	graph *access.PolicyGraph
 }
 
 func NewRegistration() *serviceregistry.Service[authzV2Connect.AuthorizationServiceHandler] {
@@ -93,8 +95,20 @@ func NewRegistration() *serviceregistry.Service[authzV2Connect.AuthorizationServ
 						l.Error("failed to create relationship engine client", slog.Any("error", err))
 						panic(fmt.Errorf("failed to create relationship engine client: %w", err))
 					}
-					l.Info("attribute entitlement uses the Plot relationship engine",
-						slog.String("command", authZCfg.RelationshipEngine.Command))
+					refresh, _ := time.ParseDuration(authZCfg.RelationshipEngine.RefreshInterval)
+					as.graph, err = access.NewPolicyGraph(context.Background(), l, access.NewEntitlementPolicyRetriever(as.sdk), as.relations, access.PolicyGraphConfig{
+						AllowDirectEntitlements:   authZCfg.AllowDirectEntitlements,
+						AllowDynamicValueMappings: authZCfg.AllowDynamicValueMappings,
+						NamespacedPolicy:          authZCfg.EnforceNamespacedEntitlements,
+						RefreshInterval:           refresh,
+					})
+					if err != nil {
+						l.Error("failed to create policy graph", slog.Any("error", err))
+						panic(fmt.Errorf("failed to create policy graph: %w", err))
+					}
+					l.Info("attribute entitlement reads the policy graph maintained in Plot",
+						slog.String("command", authZCfg.RelationshipEngine.Command),
+						slog.String("refresh_interval", authZCfg.RelationshipEngine.RefreshInterval))
 				}
 
 				if !authZCfg.Cache.Enabled {
@@ -141,6 +155,9 @@ func (as *Service) Close() {
 	if as.cache != nil {
 		as.cache.Stop()
 	}
+	if as.graph != nil {
+		as.graph.Stop()
+	}
 	if as.relations != nil {
 		_ = as.relations.Close()
 	}
@@ -167,7 +184,7 @@ func (as *Service) GetEntitlements(ctx context.Context, req *authzV2.GetEntitlem
 	withComprehensiveHierarchy := req.GetWithComprehensiveHierarchy()
 
 	// When authorization service can consume cached policy, switch to the other PDP (process based on policy passed in)
-	pdp, err := access.NewJustInTimePDP(ctx, as.logger, as.sdk, as.cache, as.config.AllowDirectEntitlements, as.config.AllowDynamicValueMappings, as.config.EnforceNamespacedEntitlements, as.pdpOptions()...)
+	pdp, err := as.newPDP(ctx)
 	if err != nil {
 		return nil, statusifyError(ctx, as.logger, errors.Join(ErrFailedToGetEntitlements, ErrFailedToInitPDP, err))
 	}
@@ -194,7 +211,7 @@ func (as *Service) GetDecision(ctx context.Context, req *authzV2.GetDecisionRequ
 		return nil, err
 	}
 
-	pdp, err := access.NewJustInTimePDP(ctx, as.logger, as.sdk, as.cache, as.config.AllowDirectEntitlements, as.config.AllowDynamicValueMappings, as.config.EnforceNamespacedEntitlements, as.pdpOptions()...)
+	pdp, err := as.newPDP(ctx)
 	if err != nil {
 		return nil, statusifyError(ctx, as.logger, errors.Join(ErrFailedToInitPDP, err))
 	}
@@ -244,7 +261,7 @@ func (as *Service) GetDecisionMultiResource(ctx context.Context, req *authzV2.Ge
 		return nil, err
 	}
 
-	pdp, err := access.NewJustInTimePDP(ctx, as.logger, as.sdk, as.cache, as.config.AllowDirectEntitlements, as.config.AllowDynamicValueMappings, as.config.EnforceNamespacedEntitlements, as.pdpOptions()...)
+	pdp, err := as.newPDP(ctx)
 	if err != nil {
 		return nil, statusifyError(ctx, as.logger, errors.Join(ErrFailedToInitPDP, err))
 	}
@@ -297,7 +314,7 @@ func (as *Service) GetDecisionBulk(ctx context.Context, req *authzV2.GetDecision
 		return nil, err
 	}
 
-	pdp, err := access.NewJustInTimePDP(ctx, as.logger, as.sdk, as.cache, as.config.AllowDirectEntitlements, as.config.AllowDynamicValueMappings, as.config.EnforceNamespacedEntitlements, as.pdpOptions()...)
+	pdp, err := as.newPDP(ctx)
 	if err != nil {
 		return nil, statusifyError(ctx, as.logger, errors.Join(ErrFailedToInitPDP, err))
 	}
@@ -357,10 +374,17 @@ func (as *Service) getDecisionRequestContext(ctx context.Context) (*policy.Reque
 	}, nil
 }
 
-// pdpOptions returns the JustInTimePDP options derived from service configuration.
-func (as *Service) pdpOptions() []access.JustInTimeOption {
-	if as.relations == nil {
-		return nil
+// newPDP returns the JustInTimePDP for one request. With the policy graph it decides from the
+// graph's current snapshot; otherwise it reads policy for the request.
+func (as *Service) newPDP(ctx context.Context) (*access.JustInTimePDP, error) {
+	var opts []access.JustInTimeOption
+	if as.graph != nil {
+		snapshot, err := as.graph.Current(ctx)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, access.WithJustInTimePolicySnapshot(snapshot))
 	}
-	return []access.JustInTimeOption{access.WithJustInTimeRelationshipEngine(as.relations)}
+	return access.NewJustInTimePDP(ctx, as.logger, as.sdk, as.cache, as.config.AllowDirectEntitlements,
+		as.config.AllowDynamicValueMappings, as.config.EnforceNamespacedEntitlements, opts...)
 }

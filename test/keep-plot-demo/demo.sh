@@ -65,6 +65,22 @@ wait_decision() {
   return 1
 }
 
+# until_outcome WANT FILE retries a decrypt until it is permitted (WANT=permit) or denied
+# (WANT=deny), for up to POLICY_WAIT seconds, and prints the seconds it took. Policy reaches the
+# graph on its next refresh (relationship_engine.refresh_interval), not on the next request.
+until_outcome() {
+  local want=$1 file=$2 start=$SECONDS outcome
+  while ((SECONDS - start <= ${POLICY_WAIT:-45})); do
+    if decrypts "$file"; then outcome=permit; else outcome=deny; fi
+    if [[ $outcome == "$want" ]]; then
+      echo $((SECONDS - start))
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
 last_revision() {
   grep '"relation_evidence"' "$OTDF_LOG" | tail -n 1 |
     jq -r '.audit.eventMetaData.resource_decisions[0].relation_evidence.revision'
@@ -77,9 +93,9 @@ why() {
 # ---------------------------------------------------------------------------
 step "Preflight" "platform at $PLATFORM, audit log at $OTDF_LOG, files in $WORKDIR"
 [[ -r "$OTDF_LOG" ]] || die "cannot read OTDF_LOG=$OTDF_LOG"
-grep -q "uses the Plot relationship engine" "$OTDF_LOG" ||
+grep -q "reads the policy graph maintained in Plot" "$OTDF_LOG" ||
   die "the platform is not using Plot; set services.authorization.relationship_engine (see README.md)"
-pass "authorization is answered by the Plot relationship engine"
+pass "authorization reads the policy graph maintained in Plot"
 [[ -n "$(value_id "$APOLLO")" ]] || die "demo policy is missing; run setup.sh"
 pass "demo policy present: client ${CLIENT_ID} holds clearance=secret, program=apollo"
 
@@ -174,23 +190,20 @@ denials="$("$here/why.sh" -n 2 "$OTDF_LOG" | grep -c "no path grants read" || tr
 [[ "$denials" == 2 ]] && pass "both denials name the missing grant" || fail "expected 2 explained denials, saw $denials"
 
 # ---------------------------------------------------------------------------
-step "Policy changes take effect on the next request, visibly" \
-  "Remove the program=apollo mapping. No restart. The next decision is denied at" \
-  "a new revision; restoring the mapping grants access at another."
+step "Policy changes reach the graph on its next refresh, visibly" \
+  "Remove the program=apollo mapping. No restart. Within one refresh interval the" \
+  "graph commits the change and decisions are denied at a new revision; restoring" \
+  "the mapping grants access at another. Nothing is rebuilt per request."
 decrypts memo.tdf
 granted_rev="$(last_revision)"
 show "otdfctl policy subject-mappings delete (program=apollo)"
 unmap_value "$APOLLO"
-before="$(decision_count)"
-if decrypts memo.tdf; then fail "memo.tdf still decrypts after revocation"; else pass "revoked: memo.tdf is denied"; fi
-wait_decision "$before" || true
+if took="$(until_outcome deny memo.tdf)"; then pass "revoked: memo.tdf is denied after ${took}s"; else fail "memo.tdf still decrypts after revocation"; fi
 revoked_rev="$(last_revision)"
 why
 show "otdfctl policy subject-mappings create (program=apollo)"
 map_value "$APOLLO" >/dev/null
-before="$(decision_count)"
-decrypts memo.tdf && pass "restored: memo.tdf decrypts" || fail "memo.tdf did not decrypt after restoring"
-wait_decision "$before" || true
+if took="$(until_outcome permit memo.tdf)"; then pass "restored: memo.tdf decrypts after ${took}s"; else fail "memo.tdf did not decrypt after restoring"; fi
 restored_rev="$(last_revision)"
 echo "   revisions: granted $granted_rev -> revoked $revoked_rev -> restored $restored_rev"
 if ((revoked_rev > granted_rev && restored_rev > revoked_rev)); then

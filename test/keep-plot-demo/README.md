@@ -17,7 +17,7 @@ straight through.
 | 4 | Byte-level integrity | A one-character manifest edit is refused in Keep and accepted silently in ZIP. |
 | 5 | Why it was granted | The decision records the relationship path, with revision and digest. |
 | 6 | Why it was denied | A denial names the value that no relationship grants. |
-| 7 | Live policy change | Revoking and restoring a mapping each produce a new revision. No restart is needed. |
+| 7 | Live policy change | Revoking and restoring a mapping each produce a new revision within one refresh interval. No restart is needed. |
 | 8 | Fail closed | With the engine killed, the request is refused, and the next one recovers. |
 | 9 | Cost | Measured overheads, from `.project/benchmarks/`. |
 
@@ -54,7 +54,9 @@ straight through.
    relationship_engine:
      engine: plot
      command: service/plot-relations/target/release/plot-relations   # cd service/plot-relations && cargo build --release
+     args: ["--store", "tmp/plot-policy-graph.keep", "--retain", "64"]
      timeout: 5s
+     refresh_interval: 5s
    ```
 
 3. Build otdfctl from this branch, because it needs `--container`:
@@ -93,9 +95,10 @@ confidential apollo material. It cannot read topsecret or gemini material.
 
 ## Reading the revision
 
-The revision counts changes to the relationship graph that Plot holds. The
-platform syncs that graph lazily: a value enters the graph the first time a
-decision needs it. The first decision on a new value can therefore advance
-the revision by one, as gemini does in step 6. After that, the revision
-moves only when policy changes, as step 7 shows. Two decisions with the same
-revision and digest were read from the same graph.
+The revision counts changes to the policy graph that Plot holds. The platform
+loads the whole entitlement policy into that graph on first use, then reads
+policy every refresh_interval and commits only what changed. Decisions read
+the current revision and never write to it, so the revision moves only when
+policy changes, as step 7 shows. Two decisions with the same revision and
+digest were read from the same graph. With --store the graph is saved to a
+Keep log, and the revision continues across platform restarts.

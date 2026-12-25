@@ -495,6 +495,24 @@ func (f *fakeRelations) Reach(_ context.Context, request plotrelations.ReachRequ
 	return response, nil
 }
 
+// Sync replaces the scopes in one commit. A complete sync also empties every scope it omits.
+func (f *fakeRelations) Sync(_ context.Context, scopes []plotrelations.Scope, complete bool) (*plotrelations.SyncResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if complete {
+		for id := range f.scopes {
+			if !syncs(scopes, id) {
+				scopes = append(scopes, plotrelations.Scope{ID: id})
+			}
+		}
+	}
+	changed, err := f.applySync(scopes)
+	if err != nil {
+		return nil, err
+	}
+	return &plotrelations.SyncResponse{Revision: f.revision, Digest: f.digest(), Changed: changed}, nil
+}
+
 // applySync replaces the given scopes atomically, committing a revision only when content changed.
 func (f *fakeRelations) applySync(scopes []plotrelations.Scope) (bool, error) {
 	if len(scopes) == 0 {

@@ -38,7 +38,9 @@ Option C.
   binary. It depends on Plot by git, pinned to commit b7091db8, the first
   with kernel::relations. (Now pinned to e054bbe2, which makes commits and
   past-revision reads incremental. The digest is now `lthash16:`; see
-  Rutter ADR-0285.) Its main loop is the protocol in
+  Rutter ADR-0285. Now pinned to 03c86552, which adds bounded history,
+  complete syncs and a Keep-backed log; see Rutter ADR-0286 and ADR-0006
+  here.) Its main loop is the protocol in
   service/internal/plotrelations: one JSON request per stdin line, one JSON
   response per stdout line, state in memory for the process lifetime. The
   service points relationship_engine.command at that binary.

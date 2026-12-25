@@ -120,11 +120,13 @@ func Test_ValidateConfig_RelationshipEngine(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "disabled by default", engine: RelationshipEngineConfig{}},
-		{name: "plot", engine: RelationshipEngineConfig{Engine: RelationshipEnginePlot, Command: "plot-relations", Timeout: "2s"}},
+		{name: "plot", engine: RelationshipEngineConfig{Engine: RelationshipEnginePlot, Command: "plot-relations", Timeout: "2s", RefreshInterval: "30s"}},
 		{name: "unknown engine", engine: RelationshipEngineConfig{Engine: "other", Command: "x", Timeout: "1s"}, wantErr: true},
 		{name: "plot without command", engine: RelationshipEngineConfig{Engine: RelationshipEnginePlot, Timeout: "1s"}, wantErr: true},
 		{name: "plot with bad timeout", engine: RelationshipEngineConfig{Engine: RelationshipEnginePlot, Command: "x", Timeout: "soon"}, wantErr: true},
 		{name: "plot with zero timeout", engine: RelationshipEngineConfig{Engine: RelationshipEnginePlot, Command: "x", Timeout: "0s"}, wantErr: true},
+		{name: "plot without refresh interval", engine: RelationshipEngineConfig{Engine: RelationshipEnginePlot, Command: "x", Timeout: "1s"}, wantErr: true},
+		{name: "plot with bad refresh interval", engine: RelationshipEngineConfig{Engine: RelationshipEnginePlot, Command: "x", Timeout: "1s", RefreshInterval: "often"}, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

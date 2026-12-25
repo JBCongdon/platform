@@ -497,14 +497,33 @@ func (p *PolicyDecisionPoint) registeredSubject(ctx context.Context, subjectFQN 
 	return subject
 }
 
-// reachPinned runs queries that must read one revision: the first syncs, the rest read its revision.
-// When the engine can, it holds the engine for all of them, so concurrent decisions cannot move the
-// revision in between and turn the pinned reads into reads of history.
+// relationScopes returns what queries over the definitions need: the scopes to sync first, the
+// grant edge types the definitions hold and the path depth their hierarchies need. A PDP that reads
+// a maintained graph syncs nothing; the graph already holds every definition.
+func (p *PolicyDecisionPoint) relationScopes(
+	definitions []*policy.Attribute,
+	requested map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue,
+	targets []string,
+) ([]plotrelations.Scope, map[string]*policy.Action, int) {
+	if p.graph == nil {
+		return p.projectScopes(definitions, requested, targets)
+	}
+	grants, depth := p.graph.definitionsNeed(definitions)
+	return nil, grants, depth
+}
+
+// reachPinned runs queries that must read one revision. With a maintained graph every query reads
+// the PDP's revision. Otherwise the first syncs and the rest read its revision; when the engine
+// can, it holds the engine for all of them, so concurrent decisions cannot move the revision in
+// between and turn the pinned reads into reads of history.
 func (p *PolicyDecisionPoint) reachPinned(
 	ctx context.Context,
 	sync []plotrelations.Scope,
 	requests []plotrelations.ReachRequest,
 ) ([]*plotrelations.ReachResponse, uint64, string, error) {
+	if p.graph != nil {
+		return p.graph.reach(ctx, p.relations, requests)
+	}
 	pinner, ok := p.relations.(plotrelations.Pinner)
 	if !ok || len(requests) < 2 {
 		return reachSequence(ctx, p.relations, sync, requests)
@@ -538,22 +557,31 @@ func reachSequence(
 			pinned := revision
 			request.At = &pinned
 		}
-		response, err := engine.Reach(ctx, request)
+		response, err := reachChecked(ctx, engine, request)
 		if err != nil {
-			return nil, 0, "", fmt.Errorf("%w: %w", ErrRelationshipEngine, err)
-		}
-		if len(response.Results) != len(request.Targets) {
-			return nil, 0, "", fmt.Errorf("%w: %d results for %d targets", ErrRelationshipEngine, len(response.Results), len(request.Targets))
-		}
-		for j, result := range response.Results {
-			if result.Target != request.Targets[j] {
-				return nil, 0, "", fmt.Errorf("%w: result %q for target %q", ErrRelationshipEngine, result.Target, request.Targets[j])
-			}
+			return nil, 0, "", err
 		}
 		revision, digest = response.Revision, response.Digest
 		responses[i] = response
 	}
 	return responses, revision, digest, nil
+}
+
+// reachChecked sends one reach request and checks that the answer covers its targets in order.
+func reachChecked(ctx context.Context, engine plotrelations.Engine, request plotrelations.ReachRequest) (*plotrelations.ReachResponse, error) {
+	response, err := engine.Reach(ctx, request)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRelationshipEngine, err)
+	}
+	if len(response.Results) != len(request.Targets) {
+		return nil, fmt.Errorf("%w: %d results for %d targets", ErrRelationshipEngine, len(response.Results), len(request.Targets))
+	}
+	for j, result := range response.Results {
+		if result.Target != request.Targets[j] {
+			return nil, fmt.Errorf("%w: result %q for target %q", ErrRelationshipEngine, result.Target, request.Targets[j])
+		}
+	}
+	return response, nil
 }
 
 func valueNodes(fqns []string) []string {
@@ -593,7 +621,7 @@ func (p *PolicyDecisionPoint) reachRelations(
 	for _, fqns := range targetsByNamespace {
 		allTargets = append(allTargets, fqns...)
 	}
-	sync, projectedGrants, depth := p.projectScopes(definitions, decisionable, allTargets)
+	sync, projectedGrants, depth := p.relationScopes(definitions, decisionable, allTargets)
 	maps.Copy(grants, projectedGrants)
 
 	namespaces := slices.Sorted(maps.Keys(targetsByNamespace))
@@ -657,7 +685,7 @@ func (p *PolicyDecisionPoint) reachEntitlements(
 		return entitled, nil
 	}
 	overlay, grants := subject.overlay()
-	sync, projectedGrants, depth := p.projectScopes(definitions, requested, targetFQNs)
+	sync, projectedGrants, depth := p.relationScopes(definitions, requested, targetFQNs)
 	maps.Copy(grants, projectedGrants)
 
 	targets := valueNodes(targetFQNs)

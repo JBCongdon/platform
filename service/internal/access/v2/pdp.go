@@ -71,6 +71,8 @@ type PolicyDecisionPoint struct {
 	namespacedPolicy                   bool
 	relations                          plotrelations.Engine
 	registeredGrants                   map[string][]registeredGrant
+	// graph, when set, is the maintained policy graph revision this PDP reads; it never syncs.
+	graph *graphPin
 }
 
 var (

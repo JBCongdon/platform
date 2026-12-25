@@ -3,36 +3,17 @@
 //! The service starts one long-lived process (authorization
 //! `relationship_engine.command`) and speaks the protocol in
 //! service/internal/plotrelations: one JSON request per stdin line, one JSON
-//! response per stdout line. Graph state lives in memory for the process
-//! lifetime.
+//! response per stdout line. The loop and its flags are Plot's:
+//!
+//! - `--store PATH` saves every commit to a Keep log and reopens it on start,
+//!   so the policy graph survives restarts;
+//! - `--retain N` bounds the revisions kept in memory for pinned reads;
+//! - `--checkpoint-every N` sets how often the log is rewritten as one
+//!   checkpoint.
+//!
+//! The process exits nonzero if a commit cannot be saved; the service restarts
+//! it from the log and reconciles with a complete sync.
 
-use std::io::{self, BufRead, Write};
-
-use plot::kernel::relations::{RelationsServer, PROTOCOL_VERSION};
-use serde_json::json;
-
-fn main() {
-    let mut server = RelationsServer::new();
-    let stdin = io::stdin();
-    let mut stdout = io::stdout().lock();
-    for line in stdin.lock().lines() {
-        let Ok(line) = line else { break };
-        if line.trim().is_empty() {
-            continue;
-        }
-        let response = match serde_json::from_str(&line) {
-            Ok(request) => server.handle(&request),
-            Err(error) => json!({
-                "version": PROTOCOL_VERSION,
-                "ok": false,
-                "error": format!("request-not-decoded: {error}"),
-            }),
-        };
-        if writeln!(stdout, "{response}")
-            .and_then(|()| stdout.flush())
-            .is_err()
-        {
-            break;
-        }
-    }
+fn main() -> std::process::ExitCode {
+    plot::kernel::relations::serve_stdio(std::env::args().skip(1))
 }

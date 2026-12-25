@@ -94,9 +94,22 @@ type ReachResponse struct {
 	Results  []Result `json:"results"`
 }
 
+// SyncResponse reports the revision a sync left current, and whether the sync committed it.
+type SyncResponse struct {
+	Revision uint64 `json:"revision"`
+	Digest   string `json:"digest"`
+	Changed  bool   `json:"changed"`
+}
+
 // Engine is the reachability surface used by decision code.
 type Engine interface {
 	Reach(ctx context.Context, request ReachRequest) (*ReachResponse, error)
+}
+
+// Syncer is implemented by engines whose graph a long-lived owner maintains. A complete sync names
+// every scope the owner holds; scopes it omits are emptied in the same commit.
+type Syncer interface {
+	Sync(ctx context.Context, scopes []Scope, complete bool) (*SyncResponse, error)
 }
 
 // Pinner is implemented by engines that can run several queries with no other request between
@@ -157,6 +170,22 @@ func NewClient(config Config) (*Client, error) {
 func (c *Client) Reach(ctx context.Context, request ReachRequest) (*ReachResponse, error) {
 	var response ReachResponse
 	if err := c.call(ctx, "reach", request, &response); err != nil {
+		return nil, err
+	}
+	return &response, nil
+}
+
+// Sync replaces the named scopes in one commit, which happens only if their content changed.
+func (c *Client) Sync(ctx context.Context, scopes []Scope, complete bool) (*SyncResponse, error) {
+	if scopes == nil {
+		scopes = []Scope{}
+	}
+	request := struct {
+		Scopes   []Scope `json:"scopes"`
+		Complete bool    `json:"complete,omitempty"`
+	}{Scopes: scopes, Complete: complete}
+	var response SyncResponse
+	if err := c.call(ctx, "sync", request, &response); err != nil {
 		return nil, err
 	}
 	return &response, nil

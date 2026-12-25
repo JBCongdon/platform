@@ -12,7 +12,13 @@
 - Policy decision point (PDP): service/internal/access/v2. The
   PolicyDecisionPoint evaluates subject mappings and applies the anyOf, allOf
   and hierarchy rules. JustInTimePDP builds a PDP for each request, either from
-  the entitlement policy cache or from a targeted policy read.
+  the entitlement policy cache, from a targeted policy read, or from the
+  policy graph snapshot (ADR-0006).
+- Policy graph: service/internal/access/v2/policy_graph.go keeps the whole
+  entitlement policy in Plot. It reads policy every refresh_interval, commits
+  only the scopes that changed and publishes an immutable snapshot of one
+  revision and digest; decisions read that revision and never sync
+  (ADR-0006).
 - Relationship engine adapter: service/internal/access/v2/relations.go
   projects policy into Plot scopes (one per hierarchy definition, one per
   value of any other rule), then evaluates the rules

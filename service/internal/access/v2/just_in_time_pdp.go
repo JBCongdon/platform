@@ -59,6 +59,8 @@ type JustInTimePDP struct {
 	allowDynamicValueMappings     bool
 	namespacedPolicy              bool
 	relations                     plotrelations.Engine
+	// snapshot, when set, supplies all policy from the maintained policy graph.
+	snapshot *PolicySnapshot
 }
 
 // JustInTimeOption configures optional JustInTimePDP behavior.
@@ -69,6 +71,15 @@ type JustInTimeOption func(*JustInTimePDP)
 func WithJustInTimeRelationshipEngine(engine plotrelations.Engine) JustInTimeOption {
 	return func(p *JustInTimePDP) {
 		p.relations = engine
+	}
+}
+
+// WithJustInTimePolicySnapshot makes the JustInTimePDP decide from one revision of the maintained
+// policy graph: no policy is read and nothing is synced per request, and subject mappings are
+// matched from the snapshot instead of the policy database.
+func WithJustInTimePolicySnapshot(snapshot *PolicySnapshot) JustInTimeOption {
+	return func(p *JustInTimePDP) {
+		p.snapshot = snapshot
 	}
 }
 
@@ -105,6 +116,15 @@ func NewJustInTimePDP(
 	}
 	for _, opt := range opts {
 		opt(p)
+	}
+
+	if s := p.snapshot; s != nil {
+		p.fullPolicyPDP = s.pdp
+		p.obligationsPDP = s.obligationsPDP
+		p.registeredResources = s.registeredResources
+		p.registeredResourceValuesByFQN = s.registeredResourceValuesByFQN
+		p.relations = s.pdp.relations
+		return p, nil
 	}
 
 	// If no store is provided, have EntitlementPolicyRetriever fetch from policy services
@@ -522,6 +542,14 @@ func (p *JustInTimePDP) getMatchedSubjectMappings(
 				}
 			}
 		}
+	}
+
+	if p.snapshot != nil {
+		selectors := make([]string, len(subjectProperties))
+		for i, property := range subjectProperties {
+			selectors[i] = property.GetExternalSelectorValue()
+		}
+		return p.snapshot.matchSubjectMappings(selectors), nil
 	}
 
 	// Greedily retrieve the filtered subject mappings that match one of the subject properties

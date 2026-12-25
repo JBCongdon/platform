@@ -47,14 +47,21 @@ services:
   #   enabled: true
   #   list_request_limit_default: 1000
   #   list_request_limit_max: 2500
-  # Plot answers attribute entitlement from relationship paths (ADR-0002).
+  # Plot keeps the entitlement policy as one long-lived graph that decisions
+  # read without rebuilding it (ADR-0002, ADR-0006).
   # Build the sidecar first: make plot-relations. Remove this block to use
   # the in-process engine.
   authorization:
     relationship_engine:
       engine: plot
       command: service/plot-relations/target/release/plot-relations
+      # Keep the graph across restarts (omit --store to rebuild it on start) and
+      # hold the last 64 revisions for decisions still reading them.
+      args: ["--store", "tmp/plot-policy-graph.keep", "--retain", "64"]
       timeout: 5s
+      # How often policy is read and its changes committed to the graph; a policy
+      # change reaches decisions within one interval.
+      refresh_interval: 5s
   #   entitlement_policy_cache:
   #     enabled: false
   #     refresh_interval: 30s

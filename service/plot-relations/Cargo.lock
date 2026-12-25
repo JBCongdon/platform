@@ -248,7 +248,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "keep"
 version = "0.3.0"
-source = "git+https://github.com/Sverdrup-Systems/rutter.git?rev=e054bbe26b088746fcc9c7b41a202583af9e1141#e054bbe26b088746fcc9c7b41a202583af9e1141"
+source = "git+https://github.com/Sverdrup-Systems/rutter.git?rev=03c86552f6868313435c3f837adc4d25fa750a12#03c86552f6868313435c3f837adc4d25fa750a12"
 dependencies = [
  "aes-gcm",
  "blake3",
@@ -308,7 +308,6 @@ name = "opentdf-plot-relations"
 version = "0.1.0"
 dependencies = [
  "plot",
- "serde_json",
 ]
 
 [[package]]
@@ -326,7 +325,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 [[package]]
 name = "plot"
 version = "0.2.0"
-source = "git+https://github.com/Sverdrup-Systems/rutter.git?rev=e054bbe26b088746fcc9c7b41a202583af9e1141#e054bbe26b088746fcc9c7b41a202583af9e1141"
+source = "git+https://github.com/Sverdrup-Systems/rutter.git?rev=03c86552f6868313435c3f837adc4d25fa750a12#03c86552f6868313435c3f837adc4d25fa750a12"
 dependencies = [
  "blake3",
  "fs2",

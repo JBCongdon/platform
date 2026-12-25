@@ -19,16 +19,22 @@ const (
 )
 
 // RelationshipEngineConfig selects an external relationship engine for attribute entitlement.
-// With engine "plot", subject mappings, attribute values and hierarchy order are projected into
-// Plot's versioned graph, together with registered resource grants. Decisions and entitlement
-// listings read entitlement from the paths Plot returns, whether the subject is an entity or a
-// registered resource value. Each resource decision carries the graph revision and digest as
-// evidence. Requests fail closed when the engine is unavailable.
+// With engine "plot", the service keeps the whole entitlement policy in Plot as one long-lived,
+// versioned graph: subject mappings, attribute values, hierarchy order and registered resource
+// grants. Every refresh_interval it reads policy and commits only the definitions that changed.
+// Decisions and entitlement listings read one graph revision and never write to it, whether the
+// subject is an entity or a registered resource value. Each resource decision carries the revision
+// and digest as evidence. Requests fail closed when the engine is unavailable.
+//
+// Args go to the sidecar: --store PATH keeps the graph in a Keep log across restarts,
+// --retain N bounds the revisions held in memory and --checkpoint-every N sets how often the log
+// is rewritten as one checkpoint.
 type RelationshipEngineConfig struct {
-	Engine  string   `mapstructure:"engine" json:"engine" default:""`
-	Command string   `mapstructure:"command" json:"command"`
-	Args    []string `mapstructure:"args" json:"args"`
-	Timeout string   `mapstructure:"timeout" json:"timeout" default:"5s"`
+	Engine          string   `mapstructure:"engine" json:"engine" default:""`
+	Command         string   `mapstructure:"command" json:"command"`
+	Args            []string `mapstructure:"args" json:"args"`
+	Timeout         string   `mapstructure:"timeout" json:"timeout" default:"5s"`
+	RefreshInterval string   `mapstructure:"refresh_interval" json:"refresh_interval" default:"30s"`
 }
 
 func (c RelationshipEngineConfig) Validate() error {
@@ -45,6 +51,10 @@ func (c RelationshipEngineConfig) Validate() error {
 	timeout, err := time.ParseDuration(c.Timeout)
 	if err != nil || timeout <= 0 {
 		return fmt.Errorf("timeout [%s] must be a positive duration: %w", c.Timeout, ErrInvalidRelationshipEngineConfig)
+	}
+	refresh, err := time.ParseDuration(c.RefreshInterval)
+	if err != nil || refresh <= 0 {
+		return fmt.Errorf("refresh_interval [%s] must be a positive duration: %w", c.RefreshInterval, ErrInvalidRelationshipEngineConfig)
 	}
 	return nil
 }
@@ -163,6 +173,7 @@ func (c *Config) LogValue() slog.Value {
 				slog.String("engine", c.RelationshipEngine.Engine),
 				slog.String("command", c.RelationshipEngine.Command),
 				slog.String("timeout", c.RelationshipEngine.Timeout),
+				slog.String("refresh_interval", c.RelationshipEngine.RefreshInterval),
 			),
 		),
 	)
