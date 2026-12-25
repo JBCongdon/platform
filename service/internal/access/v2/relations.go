@@ -276,25 +276,35 @@ func (p *PolicyDecisionPoint) projectValue(b *scopeBuilder, valueFQN string) {
 // revision would move without any policy change. A value scope is complete whenever it is
 // projected, so the graph changes only when policy does.
 //
+// Value scopes are synced only for the values the queries target. The others are left as they
+// are: no query reads them, and each is synced afresh whenever one does. A decision therefore
+// costs the same with thousands of values in a definition as with a handful.
+//
 // The scopes of the other layout are sent empty, which releases their nodes if the definition's
 // rule changed and costs nothing otherwise. Values carried by the request but missing from the
 // definition's value list (a subject mapping on an unlisted value) are included.
 func (p *PolicyDecisionPoint) projectDefinition(
 	definition *policy.Attribute,
-	requested map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue,
+	carried []string,
+	targets map[string]bool,
 ) []projectedScope {
+	hierarchy := definition.GetRule() == policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_HIERARCHY
 	ordered := definition.GetValues()
-	valueFQNs := make([]string, 0, len(ordered))
+	listed := make(map[string]bool, len(ordered))
+	var valueFQNs []string
 	for _, value := range ordered {
-		valueFQNs = append(valueFQNs, value.GetFqn())
+		listed[value.GetFqn()] = true
+		if hierarchy || targets[value.GetFqn()] {
+			valueFQNs = append(valueFQNs, value.GetFqn())
+		}
 	}
-	for _, fqn := range slices.Sorted(maps.Keys(requested)) {
-		if requested[fqn].GetAttribute().GetFqn() == definition.GetFqn() && !slices.Contains(valueFQNs, fqn) {
+	for _, fqn := range carried {
+		if !listed[fqn] && (hierarchy || targets[fqn]) {
 			valueFQNs = append(valueFQNs, fqn)
 		}
 	}
 
-	if definition.GetRule() != policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_HIERARCHY {
+	if !hierarchy {
 		scopes := make([]projectedScope, 0, len(valueFQNs)+1)
 		scopes = append(scopes, newScopeBuilder(relationScopePrefix+definition.GetFqn()).projectedScope)
 		for _, valueFQN := range valueFQNs {
@@ -322,12 +332,23 @@ func (p *PolicyDecisionPoint) projectDefinition(
 	return append(scopes, b.projectedScope)
 }
 
-// projectScopes projects each definition once, returning the scopes to sync, every grant edge type
-// they contain and the path depth their hierarchies need.
+// projectScopes projects each definition once for queries that target the given values, returning
+// the scopes to sync, every grant edge type they contain and the path depth their hierarchies need.
 func (p *PolicyDecisionPoint) projectScopes(
 	definitions []*policy.Attribute,
 	requested map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue,
+	targets []string,
 ) ([]plotrelations.Scope, map[string]*policy.Action, int) {
+	targeted := make(map[string]bool, len(targets))
+	for _, fqn := range targets {
+		targeted[fqn] = true
+	}
+	// The values the request carries, grouped by definition once rather than once per definition.
+	carried := make(map[string][]string)
+	for _, fqn := range slices.Sorted(maps.Keys(requested)) {
+		definitionFQN := requested[fqn].GetAttribute().GetFqn()
+		carried[definitionFQN] = append(carried[definitionFQN], fqn)
+	}
 	grants := make(map[string]*policy.Action)
 	depth := relationBaseDepth
 	projected := make(map[string]bool)
@@ -337,7 +358,7 @@ func (p *PolicyDecisionPoint) projectScopes(
 			continue
 		}
 		projected[definition.GetFqn()] = true
-		for _, scope := range p.projectDefinition(definition, requested) {
+		for _, scope := range p.projectDefinition(definition, carried[definition.GetFqn()], targeted) {
 			sync = append(sync, scope.scope)
 			maps.Copy(grants, scope.grants)
 			depth = max(depth, scope.depth)
@@ -354,6 +375,8 @@ type relationSubject struct {
 	node    string
 	matched []string
 	direct  map[string][]*policy.Action
+	// values holds every value a matched or direct mapping is on.
+	values map[string]bool
 }
 
 func (s relationSubject) empty() bool {
@@ -388,6 +411,7 @@ func (p *PolicyDecisionPoint) entitySubject(
 	subject := relationSubject{
 		node:   relationEntityPrefix + entityRepresentation.GetOriginalId(),
 		direct: make(map[string][]*policy.Action),
+		values: make(map[string]bool),
 	}
 	valueFQNs := slices.Sorted(maps.Keys(candidates))
 	matched := make(map[string]bool)
@@ -413,6 +437,7 @@ func (p *PolicyDecisionPoint) entitySubject(
 					continue
 				}
 				matched[key] = true
+				subject.values[valueFQN] = true
 				if node, projected := p.projectedMappingNode(valueFQN, sm); projected {
 					subject.matched = append(subject.matched, node)
 				} else {
@@ -539,7 +564,11 @@ func (p *PolicyDecisionPoint) reachRelations(
 			}
 		}
 	}
-	sync, projectedGrants, depth := p.projectScopes(definitions, decisionable)
+	var allTargets []string
+	for _, fqns := range targetsByNamespace {
+		allTargets = append(allTargets, fqns...)
+	}
+	sync, projectedGrants, depth := p.projectScopes(definitions, decisionable, allTargets)
 	maps.Copy(grants, projectedGrants)
 
 	namespaces := slices.Sorted(maps.Keys(targetsByNamespace))
@@ -603,7 +632,7 @@ func (p *PolicyDecisionPoint) reachEntitlements(
 		return entitled, nil
 	}
 	overlay, grants := subject.overlay()
-	sync, projectedGrants, depth := p.projectScopes(definitions, requested)
+	sync, projectedGrants, depth := p.projectScopes(definitions, requested, targetFQNs)
 	maps.Copy(grants, projectedGrants)
 
 	targets := valueNodes(targetFQNs)
@@ -664,6 +693,16 @@ func entitlementTargets(definitions []*policy.Attribute, requested []string, com
 	return slices.Compact(slices.Sorted(slices.Values(targets)))
 }
 
+// reachableTargets narrows a listing's targets to the values a path from the subject can reach:
+// hierarchy values, which dominance joins, and the values the subject's own mappings are on. Any
+// other value's scope holds only its own mappings, so no path reaches it. Listing over thousands
+// of values then costs what the subject holds rather than what policy holds.
+func reachableTargets(targets []string, hierarchyValues map[string]bool, subject relationSubject) []string {
+	return slices.DeleteFunc(slices.Clone(targets), func(fqn string) bool {
+		return !hierarchyValues[fqn] && !subject.values[fqn]
+	})
+}
+
 // definitionsOf returns the policy definition of each value, preferring the PDP's copy.
 func (p *PolicyDecisionPoint) definitionsOf(valueFQNs []string, requested map[string]*attrs.GetAttributeValuesByFqnsResponse_AttributeAndValue) []*policy.Attribute {
 	seen := make(map[string]bool)
@@ -716,6 +755,14 @@ func (p *PolicyDecisionPoint) getEntitlementsViaRelations(
 	requested := slices.Sorted(maps.Keys(entitleable))
 	definitions := p.definitionsOf(requested, entitleable)
 	targets := entitlementTargets(definitions, requested, comprehensive)
+	hierarchyValues := make(map[string]bool)
+	for _, definition := range definitions {
+		if definition.GetRule() == policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_HIERARCHY {
+			for _, value := range definition.GetValues() {
+				hierarchyValues[value.GetFqn()] = true
+			}
+		}
+	}
 	skip := func(fqn string) bool { return p.isDeactivatedValueFQN(ctx, fqn) }
 
 	byID := make(map[string]*authz.EntityEntitlements)
@@ -725,7 +772,7 @@ func (p *PolicyDecisionPoint) getEntitlementsViaRelations(
 		if err != nil {
 			return nil, fmt.Errorf("error evaluating subject mappings for entitlement: %w", err)
 		}
-		entitled, err := p.reachEntitlements(ctx, l, subject, entitleable, definitions, targets, comprehensive)
+		entitled, err := p.reachEntitlements(ctx, l, subject, entitleable, definitions, reachableTargets(targets, hierarchyValues, subject), comprehensive)
 		if err != nil {
 			return nil, err
 		}

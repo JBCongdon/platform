@@ -39,7 +39,13 @@ Option A, using the plot-relations sidecar (Rutter ADR-0284).
   empty, so a rule change cannot strand node ownership. (Corrected
   2026-12-24. Per-definition scopes for every rule were rewritten with a
   different subset by each request, so the revision moved without any policy
-  change. Decisions were unaffected.) Value nodes are linked to their subject-mapping nodes by grant edges, one
+  change. Decisions were unaffected.) A sync carries only the value scopes
+  the queries target; others stay as they were, since no query reads them
+  and each is synced afresh whenever one does. An entitlement listing
+  targets hierarchy values and the values the subject's own mappings are on,
+  because no path reaches any other value scope. (Refined 2026-12-24.
+  Projecting every value of a 5,200-value allOf definition on each decision
+  cost 42 ms; see the federated policy benchmark record.) Value nodes are linked to their subject-mapping nodes by grant edges, one
   per action. The edge type `grants:<name>` carries the action id and
   namespace when those are set. A hierarchy becomes `dominates` edges from
   each value to the next lower one. A subject-mapping node includes its value
@@ -72,6 +78,11 @@ Option A, using the plot-relations sidecar (Rutter ADR-0284).
   engine as a differential test, against a Go reference engine and against
   the real Plot binary when PLOT_RELATIONS_BIN is set. Mutating anyOf or
   hierarchy handling breaks that run.
+- A seeded federated coalition policy (ten nations, bilateral classification
+  agreements, per-object release lists, 5,200 special access programs) is
+  decided by every engine and checked against an oracle derived from the
+  generator's own model, before and after a policy change. Entitlement
+  listings are compared with the in-process listing.
 - A decision costs one sidecar round trip per required namespace. Identical
   policy does not advance the revision, so evidence stays stable between
   policy changes.
