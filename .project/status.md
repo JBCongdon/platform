@@ -9,6 +9,12 @@ One current state per objective. Older states move to `.project/archive/status-h
 
 <!-- rutter:objectives:start -->
 
+### Make Plot the long-lived, incrementally maintained policy graph for OpenTDF authorization.
+
+State: In progress. Done and pushed (71b2141e, ADR-0006): PolicyGraph loads the whole entitlement policy into Plot, refreshes by diffing per-scope fingerprints every refresh_interval, and publishes revision-pinned snapshots; decisions build their PDP from the snapshot with no policy reads and never sync; complete syncs reconcile after restarts; the sidecar runs Plot's serve_stdio (pinned 03c86552) with --store so the graph survives restarts. Demo passes 16 of 16 claims; a platform restart kept revision 4 and its digest with nothing re-committed. Open: rerun TestFederatedLoad and TestFederatedSoak against PolicyGraph (earlier tables describe the per-request design); service-level load test; revocation latency is one refresh interval (5s in shipped configs) because OpenTDF has no change feed.
+
+Updated: 2026-12-25
+
 ### Run the OpenTDF fork standalone: Keep container, Plot authorization, no dependency on the Rutter checkout
 
 State: Done. Fork main and keep-container are both 63700063. A fresh clone that follows the README (make plot-relations, cp opentdf-dev.yaml opentdf.yaml, go run ./service start) runs with Keep as the container and Plot answering authorization; the capability demo passed on that clone. Without the sidecar the service refuses to start with a make plot-relations hint. Limits: the Plot repository is private, so building the sidecar needs read access; CI drops the Plot block; the Docker image has no sidecar; upstream JS and Java SDKs read ZIP only.
