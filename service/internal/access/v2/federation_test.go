@@ -409,8 +409,9 @@ func (f *federation) batches(seed uint64, size int) [][]int {
 }
 
 type fedEngine struct {
-	name string
-	opts []PDPOption
+	name  string
+	opts  []PDPOption
+	graph bool // decisions read a maintained policy graph; see loadGraph
 }
 
 func fedEngines(t *testing.T) []fedEngine {

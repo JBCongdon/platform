@@ -96,9 +96,12 @@ Option C.
   complete sync, no-change refreshes, changed and removed scopes, reads of an
   earlier revision, reconcile after engine loss, snapshot decisions with no
   policy reads, and a restart on the Keep log.
-- Not yet measured: the load tests (TestFederatedLoad, TestFederatedSoak)
-  have not been rerun against PolicyGraph, so the earlier tables describe the
-  per-request design.
+- Measured at 50,000 programs, 10,000 users and 1,000,000 objects (benchmarks, 2026-12-25 policy
+  graph load): against per-request projection the graph is 1.5x to 5.6x faster on interactive
+  reads and 2.4x to 2.9x on sweeps. In a 300 s soak with five policy changes the sidecar held
+  about 1 GiB instead of up to 9.9 GiB and made one revision per change instead of hundreds
+  per window. It is still about 40x slower than the in-process engine on interactive reads,
+  because the sidecar serves one request at a time. All answers matched the oracle.
 - With Plot configured, the snapshot takes precedence over
   entitlement_policy_cache: the graph is the cache, so that setting no longer
   affects entitlement reads.

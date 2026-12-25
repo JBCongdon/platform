@@ -20,6 +20,7 @@ import (
 
 	entityresolutionV2 "github.com/opentdf/platform/protocol/go/entityresolution/v2"
 	"github.com/opentdf/platform/protocol/go/policy"
+	"github.com/opentdf/platform/service/internal/plotrelations"
 	"github.com/opentdf/platform/service/logger"
 	"github.com/stretchr/testify/require"
 )
@@ -71,17 +72,66 @@ func envSeconds(t *testing.T, name string, def float64) time.Duration {
 	return time.Duration(def * float64(time.Second))
 }
 
-// loadEngines is the in-process engine and, when PLOT_RELATIONS_BIN is set, Plot. The reference
-// engine is a test double, so its throughput says nothing about production.
-func loadEngines(t *testing.T) []fedEngine {
+// loadEngine is an engine to measure. start launches its sidecar for one test, so engines never
+// share a process tree and the sidecar's memory is its own.
+type loadEngine struct {
+	name  string
+	plot  bool // per-request projection into Plot (ADR-0002)
+	graph bool // the maintained policy graph (ADR-0006)
+}
+
+// loadEngines is the in-process engine and, when PLOT_RELATIONS_BIN is set, Plot projected per
+// request and Plot as a maintained policy graph. The reference engine is a test double, so its
+// throughput says nothing about production.
+func loadEngines(t *testing.T) []loadEngine {
 	t.Helper()
-	engines := []fedEngine{{name: "in-process"}}
-	if newEngine, ok := relationEngines()["plot"]; ok {
-		engines = append(engines, fedEngine{name: "plot", opts: []PDPOption{WithRelationshipEngine(newEngine(t))}})
+	engines := []loadEngine{{name: "in-process"}}
+	if os.Getenv("PLOT_RELATIONS_BIN") != "" {
+		engines = append(engines, loadEngine{name: "plot", plot: true}, loadEngine{name: "plot-graph", graph: true})
 	} else {
 		t.Log("PLOT_RELATIONS_BIN not set: measuring the in-process engine only")
 	}
 	return engines
+}
+
+func (e loadEngine) start(t *testing.T) fedEngine {
+	t.Helper()
+	out := fedEngine{name: e.name, graph: e.graph}
+	if e.plot {
+		out.opts = []PDPOption{WithRelationshipEngine(relationEngines()["plot"](t))}
+	}
+	return out
+}
+
+// loadGraph is a policy graph over a federation's policy, held in a sidecar that keeps the last
+// 16 revisions. refresh reads the federation's policy into the graph, as the service does every
+// refresh_interval, and returns the new snapshot.
+type loadGraph struct {
+	store *graphPolicyStore
+	graph *PolicyGraph
+}
+
+func newLoadGraph(ctx context.Context, t *testing.T) *loadGraph {
+	t.Helper()
+	client, err := plotrelations.NewClient(plotrelations.Config{
+		Command: os.Getenv("PLOT_RELATIONS_BIN"),
+		Args:    []string{"--retain", "16"},
+		Timeout: 10 * time.Minute,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	store := &graphPolicyStore{}
+	graph, err := NewPolicyGraph(ctx, benchLogger(t), store, client, PolicyGraphConfig{})
+	require.NoError(t, err)
+	t.Cleanup(graph.Stop)
+	return &loadGraph{store: store, graph: graph}
+}
+
+func (g *loadGraph) refresh(ctx context.Context, f *federation) (*PolicySnapshot, time.Duration, error) {
+	g.store.set(f.definitions(fedNations, nil), f.mappings(nil)...)
+	start := time.Now()
+	snapshot, err := g.graph.Refresh(ctx)
+	return snapshot, time.Since(start), err
 }
 
 // loadFixture is a production-scale federation and the requests drawn from it.
@@ -479,28 +529,45 @@ func TestFederatedLoad(t *testing.T) {
 		t.Log(line)
 		report.WriteString(line + "\n")
 	}
-	for _, engine := range loadEngines(t) {
-		start := time.Now()
-		pdp := f.fullPDP(ctx, t, engine.opts)
-		logLine("%-10s full PDP built in %s", engine.name, time.Since(start).Round(time.Millisecond))
-		// Cold start: the engine has seen none of the policy, as after a restart.
-		cold, err := runLoad(32, duration, workloads[1].op(pdp, engine.opts))
-		require.NoError(t, err, "%s cold start", engine.name)
-		logLine("%-10s %-19s x%-3d %s", engine.name, "cold-start/jit", 32, cold)
-		// Warm: decide objects carrying every program, so later cells measure steady state.
-		start = time.Now()
-		for i := 0; i < len(fx.warm); i += 200 {
-			_, err := checkDecision(ctx, pdp, f, f.users[0], fx.entities[0], fx.warm[i:min(i+200, len(fx.warm))])
-			require.NoError(t, err)
-		}
-		logLine("%-10s warmed %d objects in %s", engine.name, len(fx.warm), time.Since(start).Round(time.Millisecond))
-		for _, w := range workloads {
-			for _, workers := range []int{1, 16, 64} {
-				result, err := runLoad(workers, duration, w.op(pdp, engine.opts))
-				require.NoError(t, err, "%s %s x%d", engine.name, w.name, workers)
-				logLine("%-10s %-19s x%-3d %s", engine.name, w.name, workers, result)
+	for _, le := range loadEngines(t) {
+		t.Run(le.name, func(t *testing.T) {
+			engine := le.start(t)
+			start := time.Now()
+			var pdp *PolicyDecisionPoint
+			if engine.graph {
+				snapshot, took, err := newLoadGraph(ctx, t).refresh(ctx, f)
+				require.NoError(t, err)
+				pdp = snapshot.pdp
+				logLine("%-10s policy graph loaded in %s (%d scopes, revision %d)", engine.name, took.Round(time.Millisecond), snapshot.ScopesSent, snapshot.Revision)
+			} else {
+				pdp = f.fullPDP(ctx, t, engine.opts)
+				logLine("%-10s full PDP built in %s", engine.name, time.Since(start).Round(time.Millisecond))
+				// Cold start: the engine has seen none of the policy, as after a restart.
+				cold, err := runLoad(32, duration, workloads[1].op(pdp, engine.opts))
+				require.NoError(t, err, "%s cold start", engine.name)
+				logLine("%-10s %-19s x%-3d %s", engine.name, "cold-start/jit", 32, cold)
+				// Warm: decide objects carrying every program, so later cells measure steady state.
+				start = time.Now()
+				for i := 0; i < len(fx.warm); i += 200 {
+					_, err := checkDecision(ctx, pdp, f, f.users[0], fx.entities[0], fx.warm[i:min(i+200, len(fx.warm))])
+					require.NoError(t, err)
+				}
+				logLine("%-10s warmed %d objects in %s", engine.name, len(fx.warm), time.Since(start).Round(time.Millisecond))
 			}
-		}
+			for _, w := range workloads {
+				if engine.graph && w.name == "interactive/jit" {
+					continue // the graph's PDP is already built: same as interactive/cached
+				}
+				for _, workers := range []int{1, 16, 64} {
+					result, err := runLoad(workers, duration, w.op(pdp, engine.opts))
+					require.NoError(t, err, "%s %s x%d", engine.name, w.name, workers)
+					logLine("%-10s %-19s x%-3d %s", engine.name, w.name, workers, result)
+				}
+			}
+			if engine.graph {
+				logLine("%-10s sidecar resident memory %d MiB", engine.name, sidecarRSS()>>20)
+			}
+		})
 	}
 	t.Log("\n" + report.String())
 }
@@ -508,8 +575,9 @@ func TestFederatedLoad(t *testing.T) {
 // TestFederatedSoak runs the service's mixed traffic for minutes per engine while policy keeps
 // changing, and reports every window so drift in throughput, latency or memory shows:
 //
-//   - 80% interactive: one object, PDP built per request from a targeted policy read.
-//   - 15% analyst sweeps: 200 objects, PDP built per request.
+//   - 80% interactive: one object, PDP built per request from a targeted policy read (the
+//     plot-graph engine decides on the maintained graph's snapshot instead, with no build).
+//   - 15% analyst sweeps: 200 objects, the same.
 //   - 5% entitlement listings from a full PDP rebuilt at each policy change (the entitlement
 //     cache).
 //
@@ -528,13 +596,26 @@ func TestFederatedSoak(t *testing.T) {
 	l := benchLogger(t)
 	fx := newLoadFixture(t)
 
-	for _, engine := range loadEngines(t) {
-		t.Run(engine.name, func(t *testing.T) {
+	for _, le := range loadEngines(t) {
+		t.Run(le.name, func(t *testing.T) {
+			engine := le.start(t)
 			type generation struct {
 				oracle *federation
 				full   *PolicyDecisionPoint
 			}
+			var maintained *loadGraph
+			if engine.graph {
+				maintained = newLoadGraph(ctx, t)
+			}
+			var refreshes []string
 			newGeneration := func(oracle *federation) *generation {
+				if maintained != nil {
+					snapshot, took, err := maintained.refresh(ctx, oracle)
+					require.NoError(t, err)
+					refreshes = append(refreshes, fmt.Sprintf("refresh %d: %s, %d scopes sent, revision %d (changed=%v)",
+						len(refreshes), took.Round(time.Millisecond), snapshot.ScopesSent, snapshot.Revision, snapshot.Changed))
+					return &generation{oracle: oracle, full: snapshot.pdp}
+				}
 				full, err := oracle.buildFullPDP(ctx, l, engine.opts)
 				require.NoError(t, err)
 				return &generation{oracle: oracle, full: full}
@@ -620,15 +701,21 @@ func TestFederatedSoak(t *testing.T) {
 					}
 					n, err = 1, gerr
 				case r <= 3:
-					var pdp *PolicyDecisionPoint
-					if pdp, err = gen.oracle.buildTargetedPDP(ctx, l, fx.sweeps[u], engine.opts); err == nil {
+					pdp := gen.full
+					if !engine.graph {
+						pdp, err = gen.oracle.buildTargetedPDP(ctx, l, fx.sweeps[u], engine.opts)
+					}
+					if err == nil {
 						seen, err = checkDecision(ctx, pdp, gen.oracle, user, entity, fx.sweeps[u])
 					}
 					n = len(fx.sweeps[u])
 				default:
 					objects := []int{fx.singles[u][i%len(fx.singles[u])]}
-					var pdp *PolicyDecisionPoint
-					if pdp, err = gen.oracle.buildTargetedPDP(ctx, l, objects, engine.opts); err == nil {
+					pdp := gen.full
+					if !engine.graph {
+						pdp, err = gen.oracle.buildTargetedPDP(ctx, l, objects, engine.opts)
+					}
+					if err == nil {
 						seen, err = checkDecision(ctx, pdp, gen.oracle, user, entity, objects)
 					}
 					n = 1
@@ -661,6 +748,9 @@ func TestFederatedSoak(t *testing.T) {
 			fmt.Fprintf(&report, "%s soak: x%d, %s, policy change every %s (%d changes); every decision matched the oracle\n",
 				engine.name, workers, duration, interval, changes.Load())
 			fmt.Fprintf(&report, "  total %s\n", result)
+			for _, line := range refreshes {
+				fmt.Fprintf(&report, "  %s\n", line)
+			}
 			for i, s := range stats {
 				if s.ops == 0 {
 					continue
