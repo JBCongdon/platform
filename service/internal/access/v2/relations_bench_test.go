@@ -153,11 +153,11 @@ func (p benchPolicy) newPDP(ctx context.Context, b *testing.B, opts []PDPOption)
 
 // benchLogger logs errors only, so debug output neither skews the timings nor
 // interleaves with benchmark lines.
-func benchLogger(b *testing.B) *logger.Logger {
-	b.Helper()
+func benchLogger(tb testing.TB) *logger.Logger {
+	tb.Helper()
 	l, err := logger.NewLogger(logger.Config{Level: "error", Output: "stdout", Type: "json"})
 	if err != nil {
-		b.Fatal(err)
+		tb.Fatal(err)
 	}
 	return l
 }
