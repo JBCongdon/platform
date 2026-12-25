@@ -1,0 +1,19 @@
+[package]
+name = "opentdf-plot-relations"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Plot relationship sidecar for the OpenTDF authorization service"
+publish = false
+
+[[bin]]
+name = "plot-relations"
+path = "src/main.rs"
+
+[dependencies]
+# Plot is a library dependency, pinned to the commit that adds kernel::relations.
+plot = { git = "https://github.com/Sverdrup-Systems/rutter.git", rev = "b7091db82728bef24096c3765d9bbe9522ab6cca" }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"

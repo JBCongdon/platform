@@ -4,7 +4,7 @@
 // A Keep TDF holds two stored entries, "0.payload" and "0.manifest.json",
 // in that order. The archive is written in streaming mode: the header is
 // emitted with segment 0 and defers the catalog offset and entry count to
-// the footer and catalog header (Rutter ADR-0283). Each payload segment is
+// the footer and catalog header (ADR-0005). Each payload segment is
 // one sealed, single-block frame, so its archive bytes are a fixed 28-byte
 // prefix followed by the segment exactly as the SDK encrypted it.
 package keepstream

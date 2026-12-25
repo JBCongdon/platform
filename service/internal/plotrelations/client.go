@@ -1,5 +1,5 @@
 // Package plotrelations is a client for Plot's relationship sidecar
-// (the plot-relations binary in the Rutter Plot engine).
+// (the plot-relations binary built in service/plot-relations).
 //
 // The sidecar holds named scopes of nodes and typed edges in a versioned graph
 // and answers reachability queries with shortest paths plus the revision and

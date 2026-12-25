@@ -53,7 +53,7 @@ straight through.
    ```yaml
    relationship_engine:
      engine: plot
-     command: /path/to/plot-relations   # cargo build --release -p plot --bin plot-relations (Rutter repo)
+     command: service/plot-relations/target/release/plot-relations   # cd service/plot-relations && cargo build --release
      timeout: 5s
    ```
 

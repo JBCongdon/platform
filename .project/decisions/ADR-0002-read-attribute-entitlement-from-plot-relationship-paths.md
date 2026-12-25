@@ -9,8 +9,8 @@ Status: Accepted
 The second half of the objective is to use Plot for the authorization service.
 The decision point in service/internal/access/v2 evaluates subject mappings into
 a map from entitled value FQN to actions. The allOf, anyOf and hierarchy rules
-then read that map. Plot (Rutter monorepo, engines/plot) is a versioned graph
-kernel. Rutter ADR-0116 says a Plot path is evidence, not permission: policy
+then read that map. Plot is a versioned graph
+kernel. A Plot path is evidence, not permission: policy
 must decide above Plot.
 
 ## Options
@@ -27,7 +27,7 @@ must decide above Plot.
 
 ## Decision
 
-Option A, using the plot-relations sidecar (Rutter ADR-0284).
+Option A, using the plot-relations sidecar (service/plot-relations, ADR-0005).
 
 - Each hierarchy definition the decision needs is projected into one scope.
   Each value of any other rule gets its own scope. Plot keeps every edge

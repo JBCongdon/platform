@@ -12,7 +12,7 @@ GetEntitlementsRegisteredResource and GetDecisionRegisteredResource. In the
 last two, a registered resource value is the subject. With the relationship
 engine configured, the service gave different kinds of answer depending on
 the API used. The plot-relations sidecar only allows edges between nodes of
-one scope (Rutter ADR-0284).
+one scope (ADR-0005).
 
 ## Options
 

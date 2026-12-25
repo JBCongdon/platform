@@ -18,8 +18,9 @@
   value of any other rule), then evaluates the rules
   against the paths Plot returns (ADR-0002).
 - Plot relations client: service/internal/plotrelations runs the
-  plot-relations sidecar from the Rutter monorepo and speaks protocol v1 to it
-  (Rutter ADR-0284).
+  plot-relations sidecar and speaks protocol v1 to it (ADR-0005).
+- Plot sidecar: service/plot-relations builds the plot-relations binary from
+  a pinned Plot library dependency (ADR-0005).
 - Authorization service: service/authorization/v2. GetDecision,
   GetDecisionMultiResource, GetDecisionBulk, GetDecisionRegisteredResource,
   GetEntitlements and GetEntitlementsRegisteredResource use the Plot

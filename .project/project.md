@@ -4,8 +4,7 @@
 
 ## Purpose
 
-A Rutter-managed fork of opentdf/platform, used to integrate two Rutter
-engines:
+A fork of opentdf/platform that integrates two engines, tracked with Rutter:
 
 - **Keep** replaces the TDF ZIP container (`sdk/internal/keepstream`, see
   ADR-0001).
@@ -18,10 +17,12 @@ engines:
 
 ## Boundaries
 
-- **Upstream:** github.com/opentdf/platform, remote `upstream`. Work happens
-  on branch `keep-container`.
-- **Engines:** canonical engine sources live in the Rutter monorepo
-  (`engines/keep`, `engines/plot`). Format changes there need a Rutter ADR.
+- **Repository:** github.com/JBCongdon/platform, remote `origin`. Work happens
+  on branch `keep-container`. github.com/opentdf/platform is remote `opentdf`,
+  fetch only; nothing is pushed or proposed there.
+- **Engines:** Plot and Keep are library dependencies. The Plot sidecar
+  builds in service/plot-relations from a pinned Plot commit; the Keep
+  container is implemented in sdk/internal/keepstream (ADR-0005).
 - **SDK:** the SDK's public API changes only additively; ZIP stays readable
   and writable.
 

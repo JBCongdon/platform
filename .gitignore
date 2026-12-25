@@ -60,6 +60,7 @@ traces/
 otdfctl/bin/.DS_Store
 otdfctl/.DS_Store
 otdfctl/target/
+service/plot-relations/target/
 otdfctl/.vscode/launch.json
 otdfctl/otdfctl.yaml
 

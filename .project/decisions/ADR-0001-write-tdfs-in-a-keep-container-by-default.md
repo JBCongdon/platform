@@ -8,8 +8,7 @@ Status: Accepted
 
 The Go SDK wrapped every TDF in a streaming ZIP (`sdk/internal/zipstream`):
 the payload entry followed by the manifest entry, with Zip64 chosen by input size.
-The objective is to replace that wrapper with Keep (the Rutter monorepo Keep engine,
-spec v0.1), whose catalog records a BLAKE3 hash per entry. TDF writing is
+The objective is to replace that wrapper with Keep (spec v0.1), whose catalog records a BLAKE3 hash per entry. TDF writing is
 streaming, out-of-order and concurrent. Segments arrive in any order through
 `ChunkedWriter.WriteSegment`, and the bytes are emitted to the caller
 immediately. The archive therefore cannot buffer the payload or seek back.
@@ -34,7 +33,7 @@ immediately. The archive therefore cannot buffer the payload or seek back.
 - **Option A: buffer the payload and write a non-streaming Keep archive.**
   This breaks the streaming and chunked-writer contracts.
 - **Option B: a streaming Keep profile.** The header defers layout to the
-  footer (Rutter ADR-0283). Each encrypted segment becomes one sealed stored
+  footer (ADR-0005). Each encrypted segment becomes one sealed stored
   frame with a fixed 28-byte prefix, and the whole-payload BLAKE3 hash is
   assembled from per-segment subtree nodes at Finalize.
 - **Option C: keep ZIP and attach a Keep sidecar.** This does not replace the

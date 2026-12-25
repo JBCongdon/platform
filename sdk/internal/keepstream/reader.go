@@ -85,7 +85,7 @@ func NewTDFReader(src io.ReadSeeker, opts ...ReaderOption) (*TDFReader, error) {
 		return nil, err
 	}
 
-	// Streaming archives defer the layout to the footer (Rutter ADR-0283).
+	// Streaming archives defer the layout to the footer (ADR-0005).
 	streaming := h.flags&flagStreaming != 0
 	if streaming {
 		if h.catalogOffset != 0 || h.entryCount != 0 {

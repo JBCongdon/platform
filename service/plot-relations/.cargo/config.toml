@@ -1,0 +1,3 @@
+# The Plot repository is private; let cargo use git and its credential helper.
+[net]
+git-fetch-with-cli = true

@@ -8,7 +8,8 @@ Each case ran 6 times and was summarized with benchstat. A ~ means the
 difference is not significant at p < 0.05.
 
 Environment: Apple M5 Pro (18 cores), darwin/arm64, Go 1.27.5, and the
-Rutter release build of plot-relations.
+a release build of plot-relations (Plot b7091db8, the same code
+service/plot-relations now builds).
 
 ## How to reproduce
 
