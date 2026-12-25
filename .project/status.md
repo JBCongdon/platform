@@ -11,9 +11,9 @@ One current state per objective. Older states move to `.project/archive/status-h
 
 ### Show, test and demo the Keep and Plot capabilities
 
-State: In progress. Done: decision evidence surfaced (audit log plus why.sh), revision-churn fix for request-scoped policy, otdfctl encrypt --container, self-checking capability demo in test/keep-plot-demo, SDK test pinning the Keep/ZIP integrity contrast; all pushed to JBCongdon/platform keep-container. Open: granular per-field manifest exposure (needs its own ADR); optional evidence in the GetDecision API response (needs an ADR); historical At queries; larger Plot-versus-in-process differential policy test.
+State: In progress. Done: decision evidence (audit log, why.sh), revision-churn fix, otdfctl encrypt --container, self-checking demo, SDK integrity test, federated coalition policy differential test (10 nations, 5,200 programs, oracle-checked across in-process, reference and Plot) and the scale fix it exposed (targeted value-scope sync; Plot decisions about 1 ms flat to 5,200 programs). Open: granular per-field manifest exposure (ADR); evidence in the GetDecision response (ADR); cross-platform federation (separate platforms, KAS and IdPs) untested; concurrent load test; historical At queries.
 
-Updated: 2026-12-24
+Updated: 2026-12-25
 
 ### Replace the TDF ZIP container wrapper with Keep and use Plot as the authorization decision engine
 

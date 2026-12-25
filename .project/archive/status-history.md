@@ -2,6 +2,14 @@
 
 Archived by Rutter, newest first. Agents read this only when a task depends on older history.
 
+## 2026-12-25 00:13 UTC — superseded
+
+##### Show, test and demo the Keep and Plot capabilities
+
+State: In progress. Done: decision evidence surfaced (audit log plus why.sh), revision-churn fix for request-scoped policy, otdfctl encrypt --container, self-checking capability demo in test/keep-plot-demo, SDK test pinning the Keep/ZIP integrity contrast; all pushed to JBCongdon/platform keep-container. Open: granular per-field manifest exposure (needs its own ADR); optional evidence in the GetDecision API response (needs an ADR); historical At queries; larger Plot-versus-in-process differential policy test.
+
+Updated: 2026-12-24
+
 ## 2026-12-24 22:10 UTC — superseded
 
 ##### Replace the TDF ZIP container wrapper with Keep and use Plot as the authorization decision engine

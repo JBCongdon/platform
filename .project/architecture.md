@@ -32,6 +32,13 @@
   failure. why.sh explains recent decisions from the audit log. otdfctl
   encrypt --container keep|zip selects the container.
 
+- Federated policy test: service/internal/access/v2/federation_test.go
+  generates a ten-nation coalition policy (bilateral classification
+  agreements, per-object release lists, 5,200 special access programs) and
+  checks every engine's decisions against an oracle from its own model. It
+  runs on one platform; federation across separate platforms, each with its
+  own key access server (KAS) and identity provider, is not exercised.
+
 ## Flows
 
 - Decision with Plot:
