@@ -99,6 +99,13 @@ type Engine interface {
 	Reach(ctx context.Context, request ReachRequest) (*ReachResponse, error)
 }
 
+// Pinner is implemented by engines that can run several queries with no other request between
+// them. A decision syncs in its first query and reads that revision in the rest; pinned, the
+// revision is still current when they run, so the engine never rebuilds a past revision.
+type Pinner interface {
+	Pinned(ctx context.Context, fn func(Engine) error) error
+}
+
 // Config selects and bounds the sidecar process.
 type Config struct {
 	// Command is the plot-relations executable.
@@ -155,6 +162,26 @@ func (c *Client) Reach(ctx context.Context, request ReachRequest) (*ReachRespons
 	return &response, nil
 }
 
+// Pinned runs fn while holding the sidecar, so no other request commits between fn's queries. fn
+// must query only through the engine it is given. The sidecar answers one request at a time, so
+// holding it for one decision's queries costs no throughput.
+func (c *Client) Pinned(_ context.Context, fn func(Engine) error) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return fn(pinnedClient{c})
+}
+
+// pinnedClient queries through a Client whose lock the caller holds.
+type pinnedClient struct{ c *Client }
+
+func (p pinnedClient) Reach(ctx context.Context, request ReachRequest) (*ReachResponse, error) {
+	var response ReachResponse
+	if err := p.c.callLocked(ctx, "reach", request, &response); err != nil {
+		return nil, err
+	}
+	return &response, nil
+}
+
 // Close stops the sidecar. It is safe to call more than once.
 func (c *Client) Close() error {
 	c.mu.Lock()
@@ -165,6 +192,12 @@ func (c *Client) Close() error {
 }
 
 func (c *Client) call(ctx context.Context, operation string, body any, out any) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.callLocked(ctx, operation, body, out)
+}
+
+func (c *Client) callLocked(ctx context.Context, operation string, body any, out any) error {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("plotrelations: encode request: %w", err)
@@ -174,8 +207,6 @@ func (c *Client) call(ctx context.Context, operation string, body any, out any) 
 		return fmt.Errorf("plotrelations: encode request: %w", err)
 	}
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.closed {
 		return ErrClosed
 	}

@@ -111,6 +111,26 @@ func TestClientClosed(t *testing.T) {
 	require.ErrorIs(t, err, ErrClosed)
 }
 
+func TestClientPinned(t *testing.T) {
+	client := helperClient(t, "ok", 5*time.Second)
+	var _ Pinner = client
+	calls := 0
+	err := client.Pinned(t.Context(), func(engine Engine) error {
+		for range 2 {
+			if _, err := engine.Reach(t.Context(), reachAB()); err != nil {
+				return err
+			}
+			calls++
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, calls)
+	// The client is released afterwards.
+	_, err = client.Reach(t.Context(), reachAB())
+	require.NoError(t, err)
+}
+
 func TestNewClientRequiresCommand(t *testing.T) {
 	_, err := NewClient(Config{})
 	require.ErrorIs(t, err, ErrUnavailable)

@@ -193,6 +193,28 @@ func TestReaderRejectsCorruption(t *testing.T) {
 		t.Fatalf("want ErrFormat, got %v", err)
 	}
 
+	// A corrupted payload byte passes ReadPayload, which leaves integrity to the keyed TDF segment
+	// hashes, and fails VerifyPayload, which needs no key.
+	r, err = NewTDFReader(bytes.NewReader(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.VerifyPayload(); err != nil {
+		t.Fatalf("intact payload: %v", err)
+	}
+	b = bytes.Clone(archive)
+	b[HeaderLen+SegmentPrefixLen+1024+SegmentPrefixLen+100] ^= 1 // inside segment 1's content
+	r, err = NewTDFReader(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ReadPayload(0, 5000); err != nil {
+		t.Fatalf("ReadPayload: %v", err)
+	}
+	if err := r.VerifyPayload(); !errors.Is(err, ErrFormat) {
+		t.Fatalf("want ErrFormat, got %v", err)
+	}
+
 	r, _ = NewTDFReader(bytes.NewReader(archive), WithManifestMaxSize(3))
 	if _, err := r.Manifest(); err == nil {
 		t.Fatal("oversized manifest accepted")

@@ -498,8 +498,33 @@ func (p *PolicyDecisionPoint) registeredSubject(ctx context.Context, subjectFQN 
 }
 
 // reachPinned runs queries that must read one revision: the first syncs, the rest read its revision.
+// When the engine can, it holds the engine for all of them, so concurrent decisions cannot move the
+// revision in between and turn the pinned reads into reads of history.
 func (p *PolicyDecisionPoint) reachPinned(
 	ctx context.Context,
+	sync []plotrelations.Scope,
+	requests []plotrelations.ReachRequest,
+) ([]*plotrelations.ReachResponse, uint64, string, error) {
+	pinner, ok := p.relations.(plotrelations.Pinner)
+	if !ok || len(requests) < 2 {
+		return reachSequence(ctx, p.relations, sync, requests)
+	}
+	var (
+		responses []*plotrelations.ReachResponse
+		revision  uint64
+		digest    string
+	)
+	err := pinner.Pinned(ctx, func(engine plotrelations.Engine) error {
+		var err error
+		responses, revision, digest, err = reachSequence(ctx, engine, sync, requests)
+		return err
+	})
+	return responses, revision, digest, err
+}
+
+func reachSequence(
+	ctx context.Context,
+	engine plotrelations.Engine,
 	sync []plotrelations.Scope,
 	requests []plotrelations.ReachRequest,
 ) ([]*plotrelations.ReachResponse, uint64, string, error) {
@@ -513,7 +538,7 @@ func (p *PolicyDecisionPoint) reachPinned(
 			pinned := revision
 			request.At = &pinned
 		}
-		response, err := p.relations.Reach(ctx, request)
+		response, err := engine.Reach(ctx, request)
 		if err != nil {
 			return nil, 0, "", fmt.Errorf("%w: %w", ErrRelationshipEngine, err)
 		}

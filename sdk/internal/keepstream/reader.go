@@ -180,7 +180,8 @@ func (r *TDFReader) Manifest() (string, error) {
 }
 
 // ReadPayload returns length payload bytes starting at index. The payload's
-// content hash is not checked here: TDF segment integrity covers it.
+// content hash is not checked here: TDF segment integrity covers it, and
+// VerifyPayload checks the whole payload without a key.
 func (r *TDFReader) ReadPayload(index, length int64) ([]byte, error) {
 	if r.payload == nil {
 		return nil, fmt.Errorf("no %s entry: %w", PayloadPath, ErrEntryNotFound)
@@ -191,6 +192,31 @@ func (r *TDFReader) ReadPayload(index, length int64) ([]byte, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.payload.read(uint64(index), uint64(length))
+}
+
+// VerifyPayload reads the whole payload and checks it against its catalog hash. It needs no key.
+// The hash is unkeyed BLAKE3, so a match rules out corruption, not deliberate tampering; the
+// keyed TDF segment integrity checked at decrypt covers that.
+func (r *TDFReader) VerifyPayload() error {
+	if r.payload == nil {
+		return fmt.Errorf("no %s entry: %w", PayloadPath, ErrEntryNotFound)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	const chunk = 1 << 20
+	hasher := blake3.New(32, nil) //nolint:mnd // BLAKE3-256
+	size := r.payload.entry.size
+	for off := uint64(0); off < size; off += chunk {
+		data, err := r.payload.read(off, min(chunk, size-off))
+		if err != nil {
+			return err
+		}
+		_, _ = hasher.Write(data)
+	}
+	if [32]byte(hasher.Sum(nil)) != r.payload.entry.hash {
+		return formatErr("payload content hash mismatch")
+	}
+	return nil
 }
 
 // PayloadSize returns the payload entry size.

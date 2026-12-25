@@ -91,7 +91,11 @@ against the OpenTDF specification text, which may differ from the SDK.
   tampering (spec §11.5). On this branch the catalog hash rejects a
   one-character manifest edit that the ZIP reader accepts
   (Test_KeepContainer_Tamper, "unbound manifest field"); that is corruption
-  detection, not tamper resistance.
+  detection, not tamper resistance. The Keep reader's VerifyPayload checks
+  the whole payload against its catalog hash without a key. Over a
+  3,000-object corpus it flagged all 300 objects with one flipped payload
+  byte, with no false alarms; the ZIP reader flagged none, because ZIP has
+  no unkeyed payload check (Test_CorpusInspection).
 
 Result: an inspector without a key cannot tell an intact object from a
 modified one. Signed TDF3 assertions are a partial mechanism, not a
@@ -165,7 +169,7 @@ for both containers, because both put the manifest after the payload.
 | Read only the inspectable part of an object | Per-entry range reads and a sparse index. This branch's writer still puts the manifest last; manifest-first exists only in the Keep design | A TDF profile that defines which entries hold what, and a manifest-first layout that removes the tail reads |
 | Bulk policy updates without touching payloads | Incremental archives: small overlays that reference an unchanged base (spec §10) | Authenticated base references (M7) and a TDF policy-update model |
 | Metadata visibility tiers | Multiple entries; catalog and entry extra fields | Per-entry encryption (spec §11.6) and an authenticated catalog (spec §11.5, M7) |
-| Integrity checks without a key | Unkeyed BLAKE3 content hashes | A producer-signed commitment over those hashes |
+| Integrity checks without a key | Unkeyed BLAKE3 content hashes; the reader checks the manifest on every read and the whole payload on request (VerifyPayload) | A producer-signed commitment over those hashes |
 
 This branch has a Go Keep TDF reader and writer (sdk/internal/keepstream).
 It is the default container for CreateTDF and the chunked and experimental
@@ -201,10 +205,10 @@ the only place they exist (Keep engine ADR-0001 and its stack integration bounda
 | Inspections that need a payload key | 0 |
 | Bytes read per inspection | Constant; independent of payload size. Met today with seekable sources, ZIP and Keep (G4) |
 | Dependent read round trips per inspection | Fewer than today's 7 (ZIP) and 5 (Keep); 1 is the floor |
-| Time to answer "which objects are affected by key or attribute X" across N objects | To be set per deployment; recorded against corpus size |
+| Time to answer "which objects are affected by key or attribute X" across N objects | To be set per deployment; recorded against corpus size. Measured in memory: 3,000 objects inventoried in 17 ms with 8 workers, each query then under 0.2 ms (benchmarks, concurrent load and corpus, 2026-12-24) |
 | Cost of a bulk policy update | Proportional to metadata size; no payload re-encryption |
 | Sensitive attribute values shown to uncleared inspectors | 0 |
-| Tampering detectable without a key | Yes. Today, as far as this review found: no. |
+| Tampering detectable without a key | Yes. Today, as far as this review found: no. Corruption is detectable without a key in Keep; it is not in ZIP. |
 
 ## 8. Risks any solution must address
 
